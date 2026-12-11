@@ -24,8 +24,9 @@ local CHUNKS_BEHIND = 1
 local WorldController = {}
 
 WorldController.name = "WorldController"
--- La avenida vive lejos del garage y avanza hacia -Z.
-WorldController.origin = Vector3.new(0, 0, 5000)
+-- La avenida avanza sin fin hacia -Z, así que se separa del garage de costado (en X):
+-- si estuviera alineada con él, tarde o temprano lo cruzaría.
+WorldController.origin = Vector3.new(20000, 0, 0)
 
 type Segment = {
 	scenery: Model,

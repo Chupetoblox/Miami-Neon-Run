@@ -53,7 +53,7 @@ end
 function Horizon.show(focus: Vector3)
 	local sun = anchor or build()
 	anchor = sun
-	sun.Position = Vector3.new(focus.X * 0.5, 95, focus.Z - DISTANCE)
+	sun.Position = Vector3.new(focus.X, 95, focus.Z - DISTANCE)
 	sun.Parent = Workspace
 end
 
