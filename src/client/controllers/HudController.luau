@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Format = require(Shared.util.Format)
+local PowerUps = require(Shared.config.PowerUps)
 local Payloads = require(Shared.net.Payloads)
 local RunSim = require(Shared.logic.RunSim)
 local Screen = require(script.Parent.Parent.ui.Screen)
@@ -35,6 +36,8 @@ local setNitro: (number) -> ()
 local popups: Frame
 local banner: TextLabel
 local flash: Frame
+local active: TextLabel
+local nitroLabel: TextLabel
 local shownCops = 0
 local popupOrder = 0
 
@@ -114,7 +117,7 @@ local function buildBars()
 		15,
 		{ font = Theme.number, outline = true }
 	)
-	Widgets.text(
+	nitroLabel = Widgets.text(
 		box,
 		{ size = UDim2.new(1, 0, 0, 18), position = UDim2.fromOffset(0, 34) },
 		"NITRO",
@@ -140,6 +143,32 @@ local function buildBars()
 	)
 	busted, setBusted = holder, trapped
 	holder.Visible = false
+end
+
+local function buildActive()
+	active = Widgets.text(root, {
+		size = UDim2.fromOffset(640, 34),
+		position = UDim2.new(0.5, 0, 1, -92),
+		anchor = Vector2.new(0.5, 1),
+	}, "", 26, { font = Theme.number, outline = true })
+	active.RichText = true
+end
+
+-- "GHOST 4s   MAGNET 7s", cada uno con su color.
+local function describePowers(powers: { [string]: number }): string
+	local parts = {}
+	for _, kind in PowerUps.order do
+		local left = powers[kind] or 0
+		if left > 0 then
+			local info = PowerUps.list[kind]
+			local color = info.color
+			table.insert(
+				parts,
+				`<font color="rgb({color[1]},{color[2]},{color[3]})">{info.name} {math.ceil(left)}s</font>`
+			)
+		end
+	end
+	return table.concat(parts, "    ")
 end
 
 local function touchButton(
@@ -213,6 +242,11 @@ local function onEvent(event: RunSim.Event)
 			`{LABELS[label] or (label .. " ")}+{Format.cash(event.amount or 0)}`,
 			if label == "case" then Theme.gold else Theme.green
 		)
+	elseif event.kind == "power" then
+		local info = PowerUps.list[event.label or ""]
+		if info then
+			popup(info.callout, Color3.fromRGB(info.color[1], info.color[2], info.color[3]))
+		end
 	elseif event.kind == "crash" or event.kind == "spike" then
 		flash.BackgroundTransparency = 0.55
 		TweenService:Create(flash, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()
@@ -241,7 +275,12 @@ local function onState(state: Payloads.RunState)
 end
 
 local function updateTouch()
-	touch.Visible = UserInputService.PreferredInput == Enum.PreferredInput.Touch
+	local preferred = UserInputService.PreferredInput
+	touch.Visible = preferred == Enum.PreferredInput.Touch
+	nitroLabel.Text = if preferred == Enum.PreferredInput.KeyboardAndMouse
+		then "NITRO  [SPACE]"
+		elseif preferred == Enum.PreferredInput.Gamepad then "NITRO  [A]"
+		else "NITRO"
 end
 
 function HudController.init()
@@ -255,6 +294,7 @@ function HudController.init()
 	flash.BackgroundTransparency = 1
 	buildTop()
 	buildBars()
+	buildActive()
 	popups = Widgets.frame(root, {
 		size = UDim2.fromOffset(460, 220),
 		position = UDim2.new(0.5, 260, 0.34, 0),
@@ -299,6 +339,7 @@ function HudController.start()
 		local motion = RunController.motion()
 		if root.Visible and motion then
 			setNitro(motion.nitro)
+			active.Text = describePowers(motion.powers)
 		end
 	end)
 end

@@ -101,6 +101,8 @@ function AudioController.init()
 			Sounds.play(Audio.crash)
 		elseif event.kind == "cash" then
 			Sounds.play(Audio.cash)
+		elseif event.kind == "power" then
+			Sounds.play(Audio.upgrade)
 		elseif event.kind == "nearMiss" then
 			Sounds.play(Audio.nearMiss)
 		end

@@ -15,8 +15,10 @@ local Horizon = require(script.Parent.Parent.view.Horizon)
 local ObstacleBuilder = require(script.Parent.Parent.view.ObstacleBuilder)
 local RoadBuilder = require(script.Parent.Parent.view.RoadBuilder)
 
-local VARIANTS = 8
-local CHUNKS_AHEAD = 4
+-- Tiene que ser mayor que los tramos visibles a la vez.
+local VARIANTS = 10
+-- Lejos, para que los edificios no aparezcan de golpe.
+local CHUNKS_AHEAD = 7
 local CHUNKS_BEHIND = 1
 
 local WorldController = {}
@@ -121,11 +123,12 @@ function WorldController.update(d: number)
 	Horizon.show(WorldController.toWorld(0, 0, d))
 end
 
--- Esconde los premios que el imán ya alcanzó.
-function WorldController.collect(sweep: Contact.Sweep, magnet: number)
+-- Esconde los premios que el auto ya alcanzó y devuelve cuáles fueron.
+function WorldController.collect(sweep: Contact.Sweep, magnet: number): { TrackLayout.Pickup }
+	local collected = {}
 	local current = layout
 	if not current then
-		return
+		return collected
 	end
 	for _, pickup in Contact.pickups(current, sweep, magnet) do
 		local segment = segments[pickup.d // TrackConfig.chunkLength]
@@ -133,8 +136,10 @@ function WorldController.collect(sweep: Contact.Sweep, magnet: number)
 		if segment and body then
 			body:Destroy()
 			segment.pickups[pickup.id] = nil
+			table.insert(collected, pickup)
 		end
 	end
+	return collected
 end
 
 function WorldController.spin(clock: number)

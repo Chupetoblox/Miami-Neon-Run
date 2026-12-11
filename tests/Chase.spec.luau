@@ -112,6 +112,54 @@ suite["pickups pay only once"] = function()
 	harness.truthy(run.cash < 2000)
 end
 
+local function wall(run: RunSim.Run, d: number)
+	table.insert(run.layout.chunks[d // 240].obstacles, {
+		id = d,
+		kind = "traffic",
+		x = CarMotion.new().x,
+		d = d,
+		halfWidth = 3.4,
+		halfLength = 6,
+	})
+end
+
+local function powerUp(run: RunSim.Run, kind: string, d: number)
+	table.insert(
+		run.layout.chunks[d // 240].pickups,
+		{ id = d + 1, kind = kind, value = 0, x = CarMotion.new().x, d = d }
+	)
+end
+
+suite["ghost mode goes through obstacles"] = function()
+	local run = newRun()
+	emptyTrack(run)
+	powerUp(run, "ghost", 400)
+	wall(run, 600)
+	cruise(run, 9)
+	harness.truthy(run.taken[401])
+	harness.equal(run.health, run.stats.armor)
+end
+
+suite["power ups wear off"] = function()
+	local run = newRun()
+	emptyTrack(run)
+	powerUp(run, "ghost", 300)
+	wall(run, 2000)
+	cruise(run, 30)
+	harness.truthy(run.health < run.stats.armor)
+end
+
+suite["the track hands out every power up"] = function()
+	local seen: { [string]: boolean } = {}
+	local layout = TrackLayout.new(11)
+	for index = 0, 80 do
+		for _, pickup in TrackLayout.chunk(layout, index).pickups do
+			seen[pickup.kind] = true
+		end
+	end
+	harness.truthy(seen.turbo and seen.ghost and seen.magnet)
+end
+
 suite["surviving earns cash"] = function()
 	local run = newRun()
 	for step = 1, 20 do

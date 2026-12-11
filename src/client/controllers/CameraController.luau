@@ -38,7 +38,7 @@ local function chase(camera: Camera, motion: CarMotion.State, dt: number)
 	local target = WorldController.toWorld(motion.x * 0.85, 1 + height, motion.d + 9)
 	local goal = BASE_FOV
 		+ math.clamp(motion.speed - 70, 0, 100) * 0.2
-		+ (if motion.boosting then 12 else 0)
+		+ (if motion.boosting or (motion.powers.turbo or 0) > 0 then 12 else 0)
 	fov += (goal - fov) * math.min(1, dt * 5)
 	camera.FieldOfView = fov
 	camera.CFrame = CFrame.lookAt(position + offset(), target)

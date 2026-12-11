@@ -8,6 +8,7 @@ local CarBuilder = require(Shared.art.CarBuilder)
 local Parts = require(Shared.art.Parts)
 local PoliceBuilder = require(Shared.art.PoliceBuilder)
 local Cars = require(Shared.config.Cars)
+local PowerUps = require(Shared.config.PowerUps)
 local TrackConfig = require(Shared.config.Track)
 
 local ObstacleBuilder = {}
@@ -161,8 +162,50 @@ local PICKUP_COLORS: { [string]: Color3 } = {
 	case = rgb(70, 230, 255),
 }
 
+-- Esfera grande con halo y el nombre arriba: tiene que verse desde lejos.
+local function powerUp(info: PowerUps.PowerUp, position: Vector3): Part
+	local color = Parts.rgb(info.color)
+	local holder = Instance.new("Folder")
+	local body = Parts.block(holder, {
+		size = Vector3.one * 4.2,
+		cframe = CFrame.new(position + Vector3.new(0, 0.8, 0)),
+		color = color,
+		material = Enum.Material.Neon,
+		shape = Enum.PartType.Ball,
+		name = "Body",
+	})
+	Parts.light(body, color, 26, 4)
+	local halo = Instance.new("SelectionSphere")
+	halo.Adornee = body
+	halo.Color3 = Color3.new(1, 1, 1)
+	halo.SurfaceColor3 = color
+	halo.SurfaceTransparency = 0.75
+	halo.Parent = body
+	local gui = Instance.new("BillboardGui")
+	gui.Size = UDim2.fromScale(11, 3)
+	gui.StudsOffsetWorldSpace = Vector3.new(0, 5.4, 0)
+	gui.LightInfluence = 0
+	gui.MaxDistance = 420
+	gui.Parent = body
+	local label = Instance.new("TextLabel")
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBlack
+	label.Text = info.name
+	label.TextColor3 = Color3.new(1, 1, 1)
+	label.TextStrokeColor3 = color:Lerp(Color3.new(), 0.5)
+	label.TextStrokeTransparency = 0
+	label.TextScaled = true
+	label.Parent = gui
+	return body
+end
+
 -- La parte principal se llama "Body" y es la que gira.
 function ObstacleBuilder.pickup(kind: string, position: Vector3): Part
+	local info = PowerUps.list[kind]
+	if info then
+		return powerUp(info, position)
+	end
 	local color = PICKUP_COLORS[kind]
 	local size = if kind == "cash"
 		then Vector3.new(0.5, 2.6, 2.6)

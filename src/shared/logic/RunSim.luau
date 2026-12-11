@@ -5,11 +5,13 @@
 	cliente muestra.
 ]]
 
+local PowerUps = require("../config/PowerUps")
 local Config = require("../config/Run")
 local TrackConfig = require("../config/Track")
 local CarMotion = require("./CarMotion")
 local Contact = require("./Contact")
 local Economy = require("./Economy")
+local Powers = require("./Powers")
 local TrackLayout = require("./TrackLayout")
 local TrackValidator = require("./TrackValidator")
 
@@ -17,7 +19,7 @@ export type Status = "running" | "down" | "over"
 export type Reason = "wrecked" | "busted" | "quit" | "cheat"
 
 export type Event = {
-	kind: "crash" | "spike" | "cash" | "nearMiss" | "jump" | "down",
+	kind: "crash" | "spike" | "cash" | "nearMiss" | "jump" | "power" | "down",
 	amount: number?,
 	label: string?,
 }
@@ -45,6 +47,9 @@ export type Run = {
 	nearMisses: number,
 	driftSeconds: number,
 	jumps: number,
+	powers: Powers.Active,
+	-- Margen para aceptar la velocidad del turbo aunque los relojes no coincidan.
+	turboGrace: number,
 	-- Obstáculos ya chocados y premios ya cobrados.
 	touched: { [number]: boolean },
 	taken: { [number]: boolean },
@@ -78,6 +83,8 @@ function RunSim.new(seed: number, stats: Economy.Stats, multiplier: number, now:
 		nearMisses = 0,
 		driftSeconds = 0,
 		jumps = 0,
+		powers = {},
+		turboGrace = 0,
 		touched = {},
 		taken = {},
 		events = {},
@@ -118,7 +125,7 @@ local function goDown(run: Run, reason: Reason)
 end
 
 local function hit(run: Run, obstacle: TrackLayout.Obstacle)
-	if run.invulnerable > 0 or run.seconds < Config.graceSeconds then
+	if run.invulnerable > 0 or run.seconds < Config.graceSeconds or Powers.immune(run.powers) then
 		return
 	end
 	local info = TrackConfig.obstacles[obstacle.kind]
@@ -162,14 +169,27 @@ local function checkPassed(run: Run, sweep: Contact.Sweep)
 	end
 end
 
+local function activate(run: Run, kind: string)
+	Powers.grant(run.powers, kind)
+	if kind == "turbo" then
+		run.turboGrace = PowerUps.list.turbo.seconds + 2
+	end
+	emit(run, { kind = "power", label = kind })
+end
+
 local function checkPickups(run: Run, sweep: Contact.Sweep)
-	for _, pickup in Contact.pickups(run.layout, sweep, run.stats.magnet) do
+	local magnet = Powers.magnet(run.powers, run.stats.magnet)
+	for _, pickup in Contact.pickups(run.layout, sweep, magnet) do
 		if not run.taken[pickup.id] then
 			run.taken[pickup.id] = true
 			if pickup.kind ~= "cash" then
 				addCombo(run)
 			end
-			award(run, pickup.value, pickup.kind)
+			if Powers.isPower(pickup.kind) then
+				activate(run, pickup.kind)
+			else
+				award(run, pickup.value, pickup.kind)
+			end
 		end
 	end
 end
@@ -180,7 +200,10 @@ function RunSim.report(run: Run, report: TrackValidator.Report, now: number)
 	end
 	local from = run.track.d
 	-- El nitro permite ir más rápido que el tope.
-	local maxSpeed = CarMotion.topSpeed(run.stats) * CarMotion.nitroSpeedMultiplier
+	local boost = if run.turboGrace > 0
+		then math.max(PowerUps.turboSpeed, CarMotion.nitroSpeedMultiplier)
+		else CarMotion.nitroSpeedMultiplier
+	local maxSpeed = CarMotion.topSpeed(run.stats) * boost
 	local wasAirborne = run.track.airborne
 	local sweep = { x = report.x, from = from, to = math.max(from, report.d) }
 	if Contact.ramp(run.layout, sweep) then
@@ -220,6 +243,9 @@ local function updateGap(run: Run, dt: number)
 	if run.seconds < Config.graceSeconds then
 		pace = math.max(0, pace)
 	end
+	if Powers.has(run.powers, "turbo") then
+		recovery += PowerUps.turboGapPerSecond
+	end
 	run.gap = math.clamp(run.gap + (pace + recovery) * dt, 0, Config.gapMax)
 	if run.gap <= 0 then
 		goDown(run, "busted")
@@ -241,6 +267,8 @@ function RunSim.step(run: Run, dt: number, now: number): { Event }
 		run.seconds += dt
 		run.cops = Config.initialCops + math.floor(run.seconds / Config.copInterval)
 		run.invulnerable = math.max(0, run.invulnerable - dt)
+		run.turboGrace = math.max(0, run.turboGrace - dt)
+		Powers.tick(run.powers, dt)
 		run.comboTimer -= dt
 		if run.comboTimer <= 0 then
 			run.combo = 0
@@ -270,6 +298,7 @@ function RunSim.revive(run: Run, now: number): boolean
 	run.reason = nil
 	run.health = run.stats.armor
 	run.gap = Config.gapMax
+	table.clear(run.powers)
 	run.invulnerable = Config.reviveInvulnerableSeconds
 	run.lastReport = now
 	run.track.time = now

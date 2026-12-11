@@ -6,6 +6,7 @@
 	Siempre queda al menos un carril libre y alcanzable desde la fila anterior.
 ]]
 
+local PowerUps = require("../config/PowerUps")
 local Config = require("../config/Track")
 local Rng = require("./Rng")
 
@@ -119,6 +120,11 @@ end
 -- Premios en el carril libre, antes de la fila: marcan por dónde pasar.
 local function addPickups(chunk: Chunk, rng: Rng.Rng, d: number, free: number, nextId: () -> number)
 	local x = TrackLayout.laneX(free)
+	if d >= Config.safeDistance and rng.number() < PowerUps.chance then
+		local kind = PowerUps.order[rng.int(1, #PowerUps.order)]
+		table.insert(chunk.pickups, { id = nextId(), kind = kind, value = 0, x = x, d = d - 22 })
+		return
+	end
 	local roll = rng.number()
 	if roll < Config.caseChance then
 		table.insert(

@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local CarMotion = require(Shared.logic.CarMotion)
+local Powers = require(Shared.logic.Powers)
 
 export type Effects = { update: (state: CarMotion.State) -> () }
 
@@ -56,10 +57,26 @@ function CarEffects.attach(car: Model): Effects
 		emitter(root, Vector3.new(-2.8, 0.6, 3.8), smoke),
 		emitter(root, Vector3.new(2.8, 0.6, 3.8), smoke),
 	}
+	local ghosted = false
+	-- Fantasma: el auto se vuelve translúcido y parpadea cuando está por terminar.
+	local function fade(state: CarMotion.State)
+		local left = state.powers.ghost or 0
+		local active = left > 0 and (left > 1.5 or (left * 8) % 2 < 1)
+		if active == ghosted then
+			return
+		end
+		ghosted = active
+		for _, part in car:GetDescendants() do
+			if part:IsA("BasePart") then
+				part.LocalTransparencyModifier = if active then 0.65 else 0
+			end
+		end
+	end
 	return {
 		update = function(state: CarMotion.State)
+			fade(state)
 			for _, particles in flames do
-				particles.Enabled = state.boosting
+				particles.Enabled = state.boosting or Powers.has(state.powers, "turbo")
 			end
 			for _, particles in smokes do
 				particles.Enabled = state.drifting or state.slowed > 0

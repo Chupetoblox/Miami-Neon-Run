@@ -44,7 +44,7 @@ local PRESETS: { [string]: Preset } = {
 		brightness = 1.4,
 		haze = rgb(255, 112, 158),
 		decay = rgb(110, 40, 150),
-		density = 0.3,
+		density = 0.36,
 		tint = rgb(255, 234, 246),
 	},
 	downtown = {

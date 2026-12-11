@@ -4,8 +4,10 @@
 	El cliente la corre para manejar sin lag; al ser pura se puede testear sin Studio.
 ]]
 
+local PowerUps = require("../config/PowerUps")
 local RunConfig = require("../config/Run")
 local TrackConfig = require("../config/Track")
+local Powers = require("./Powers")
 
 export type State = {
 	x: number,
@@ -23,6 +25,7 @@ export type State = {
 	airborne: boolean,
 	-- Segundos que quedan frenado por un golpe o los clavos.
 	slowed: number,
+	powers: Powers.Active,
 }
 
 export type Input = {
@@ -65,6 +68,7 @@ function CarMotion.new(): State
 		drifting = false,
 		airborne = false,
 		slowed = 0,
+		powers = {},
 	}
 end
 
@@ -92,7 +96,10 @@ end
 
 local function accelerate(state: State, input: Input, specs: Specs, dt: number)
 	local target = CarMotion.cruise(specs, state.d)
-	if state.boosting then
+	local turbo = Powers.has(state.powers, "turbo")
+	if turbo then
+		target *= PowerUps.turboSpeed
+	elseif state.boosting then
 		target *= CarMotion.nitroSpeedMultiplier
 	elseif input.brake then
 		target *= BRAKE_FACTOR
@@ -103,7 +110,7 @@ local function accelerate(state: State, input: Input, specs: Specs, dt: number)
 	if state.speed < target then
 		local power = specs.acceleration
 			* RunConfig.speedScale
-			* (if state.boosting then 2.4 else 1)
+			* (if state.boosting or turbo then 2.4 else 1)
 		state.speed = math.min(target, state.speed + power * dt)
 	else
 		state.speed = math.max(target, state.speed - BRAKE_POWER * dt)
@@ -148,6 +155,7 @@ function CarMotion.step(
 	dt: number
 ): { landed: boolean }
 	state.slowed = math.max(0, state.slowed - dt)
+	Powers.tick(state.powers, dt)
 	updateNitro(state, input, specs, dt)
 	accelerate(state, input, specs, dt)
 	steer(state, input, specs, grip, dt)

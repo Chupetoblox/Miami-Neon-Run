@@ -13,6 +13,7 @@ local CarBuilder = require(Shared.art.CarBuilder)
 local RunConfig = require(Shared.config.Run)
 local CarMotion = require(Shared.logic.CarMotion)
 local Contact = require(Shared.logic.Contact)
+local Powers = require(Shared.logic.Powers)
 local RunSim = require(Shared.logic.RunSim)
 local TrackLayout = require(Shared.logic.TrackLayout)
 local Payloads = require(Shared.net.Payloads)
@@ -138,6 +139,9 @@ local function touch(current: Car, sweep: Contact.Sweep)
 		for _, obstacle in Contact.obstacles(current.layout, sweep) do
 			if not current.touched[obstacle.id] then
 				current.touched[obstacle.id] = true
+				if Powers.immune(motion.powers) then
+					continue
+				end
 				CarMotion.crash(motion)
 				if obstacle.kind ~= "spikes" then
 					-- Rebota hacia el costado libre.
@@ -146,7 +150,12 @@ local function touch(current: Car, sweep: Contact.Sweep)
 			end
 		end
 	end
-	WorldController.collect(sweep, current.magnet)
+	local magnet = Powers.magnet(motion.powers, current.magnet)
+	for _, pickup in WorldController.collect(sweep, magnet) do
+		if Powers.isPower(pickup.kind) then
+			Powers.grant(motion.powers, pickup.kind)
+		end
+	end
 end
 
 local function physics(current: Car, input: CarMotion.Input)
@@ -218,6 +227,7 @@ local function revive()
 	CrashScene.stop()
 	current.motion.vx, current.motion.vy, current.motion.y = 0, 0, 0
 	current.motion.speed, current.motion.slowed = 0, 0
+	table.clear(current.motion.powers)
 	PoliceController.setCaught(false)
 	current.motion.airborne = false
 	current.motion.nitro = 1

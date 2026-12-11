@@ -23,14 +23,8 @@ local BINDINGS: { [string]: { Enum.KeyCode } } = {
 	Brake = { Enum.KeyCode.S, Enum.KeyCode.Down, Enum.KeyCode.ButtonL2 },
 	Left = { Enum.KeyCode.A, Enum.KeyCode.Left, Enum.KeyCode.DPadLeft },
 	Right = { Enum.KeyCode.D, Enum.KeyCode.Right, Enum.KeyCode.DPadRight },
-	Drift = { Enum.KeyCode.Space, Enum.KeyCode.ButtonX },
-	Nitro = {
-		Enum.KeyCode.W,
-		Enum.KeyCode.Up,
-		Enum.KeyCode.LeftShift,
-		Enum.KeyCode.ButtonA,
-		Enum.KeyCode.ButtonR2,
-	},
+	Drift = { Enum.KeyCode.LeftShift, Enum.KeyCode.E, Enum.KeyCode.ButtonX },
+	Nitro = { Enum.KeyCode.Space, Enum.KeyCode.ButtonA, Enum.KeyCode.ButtonR2 },
 	Horn = { Enum.KeyCode.H, Enum.KeyCode.ButtonY },
 }
 
