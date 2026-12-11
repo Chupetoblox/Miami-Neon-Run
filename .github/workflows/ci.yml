@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+env:
+  ROKIT_VERSION: "1.2.0"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rokit and pinned tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -sSfL -o rokit.zip "https://github.com/rojo-rbx/rokit/releases/download/v${ROKIT_VERSION}/rokit-${ROKIT_VERSION}-linux-x86_64.zip"
+          unzip -q rokit.zip -d "$RUNNER_TEMP/rokit"
+          rm rokit.zip
+          "$RUNNER_TEMP/rokit/rokit" self-install
+          echo "$HOME/.rokit/bin" >> "$GITHUB_PATH"
+          "$HOME/.rokit/bin/rokit" authenticate github --token "$GH_TOKEN" --skip-parse --skip-verify
+          "$HOME/.rokit/bin/rokit" install --no-trust-check
+
+      - name: Install packages
+        run: |
+          wally install
+          rojo sourcemap default.project.json -o sourcemap.json
+          wally-package-types --sourcemap sourcemap.json ServerPackages/
+
+      - name: Format check
+        run: stylua --check src tests scripts
+
+      - name: Lint
+        run: selene src tests scripts
+
+      - name: Type check
+        run: lune run scripts/analyze
+
+      - name: Unit tests
+        run: lune run tests/run
+
+      - name: Build place
+        run: rojo build default.project.json -o miami-neon-run.rbxl
