@@ -19,6 +19,7 @@ local modules: { Bootstrap.Module } = {
 	require(client.controllers.LightingController) :: Bootstrap.Module,
 	require(client.controllers.HudController) :: Bootstrap.Module,
 	require(client.controllers.MenuController) :: Bootstrap.Module,
+	require(client.controllers.ShowroomController) :: Bootstrap.Module,
 	require(client.controllers.ResultController) :: Bootstrap.Module,
 	require(client.controllers.OfferController) :: Bootstrap.Module,
 	require(client.controllers.AudioController) :: Bootstrap.Module,

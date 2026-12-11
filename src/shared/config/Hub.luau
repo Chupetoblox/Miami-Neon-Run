@@ -6,32 +6,40 @@ local Hub = {}
 Hub.spawn = { 0, 1, 55 }
 Hub.floorSize = { 240, 200 }
 
--- Un lugar de exhibición por jugador.
+-- Un lugar de exhibición por jugador, a los costados del spawn.
 Hub.spots = {
-	{ -30, -2 },
-	{ 30, -2 },
-	{ -58, 6 },
-	{ 58, 6 },
-	{ -66, -38 },
-	{ -40, -42 },
-	{ -14, -44 },
-	{ 14, -44 },
-	{ 40, -42 },
-	{ 66, -38 },
+	{ -52, 44 },
+	{ 52, 44 },
+	{ -70, 34 },
+	{ 70, 34 },
+	{ -66, 60 },
+	{ 66, 60 },
+	{ -86, 50 },
+	{ 86, 50 },
+	{ -88, 24 },
+	{ 88, 24 },
+}
+
+-- Vidriera con todos los autos: un arco frente al spawn, del más barato al más caro
+-- desde el centro hacia afuera.
+Hub.showroom = {
+	center = { 0, 55 },
+	radius = 64,
+	angles = { -8, 8, -23, 23, -38, 38, -53, 53 },
 }
 
 -- Plataforma dorada: segundo auto de quienes tienen VIP Garage.
 Hub.vipSpots = {
-	{ -92, 40 },
-	{ -92, 16 },
-	{ -92, -8 },
-	{ -92, -32 },
-	{ -92, -56 },
-	{ 92, 40 },
-	{ 92, 16 },
-	{ 92, -8 },
-	{ 92, -32 },
-	{ 92, -56 },
+	{ -92, 2 },
+	{ -92, -18 },
+	{ -92, -38 },
+	{ -92, -58 },
+	{ -72, -62 },
+	{ 92, 2 },
+	{ 92, -18 },
+	{ 92, -38 },
+	{ 92, -58 },
+	{ 72, -62 },
 }
 
 Hub.stations = {

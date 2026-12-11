@@ -11,7 +11,7 @@ local CrashScene = require(script.Parent.Parent.view.CrashScene)
 local RunController = require(script.Parent.RunController)
 local WorldController = require(script.Parent.WorldController)
 
-local BASE_FOV = 68
+local BASE_FOV = 70
 
 local CameraController = {}
 
@@ -37,7 +37,7 @@ local function chase(camera: Camera, motion: CarMotion.State, dt: number)
 	local position = WorldController.toWorld(side, 23 + height, motion.d - 37)
 	local target = WorldController.toWorld(motion.x * 0.85, 1 + height, motion.d + 9)
 	local goal = BASE_FOV
-		+ math.clamp(motion.speed - 50, 0, 100) * 0.12
+		+ math.clamp(motion.speed - 70, 0, 100) * 0.2
 		+ (if motion.boosting then 12 else 0)
 	fov += (goal - fov) * math.min(1, dt * 5)
 	camera.FieldOfView = fov

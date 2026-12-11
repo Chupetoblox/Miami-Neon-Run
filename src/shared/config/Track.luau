@@ -21,32 +21,32 @@ Track.halfWidth = Track.laneCount * Track.laneWidth / 2
 -- La pista se genera en tramos de este largo.
 Track.chunkLength = 240
 -- Metros iniciales sin obstáculos.
-Track.safeDistance = 200
+Track.safeDistance = 260
 
 -- Separación entre filas de obstáculos: se va cerrando hasta llegar al mínimo.
-Track.rowSpacingStart = 120
-Track.rowSpacingEnd = 72
-Track.hardDistance = 7000
+Track.rowSpacingStart = 130
+Track.rowSpacingEnd = 95
+Track.hardDistance = 8000
 -- Chance de que una fila bloquee dos o tres carriles (crece con la distancia).
 Track.doubleChance = 0.55
 Track.tripleChance = 0.3
 
 Track.obstacles = {
-	traffic = { halfWidth = 3.4, halfLength = 6, damage = 18, gapLoss = 30, from = 0, weight = 50 },
+	traffic = { halfWidth = 3.4, halfLength = 6, damage = 18, gapLoss = 40, from = 0, weight = 50 },
 	barrier = {
 		halfWidth = 4.8,
 		halfLength = 1.4,
 		damage = 12,
-		gapLoss = 24,
+		gapLoss = 34,
 		from = 0,
 		weight = 30,
 	},
-	truck = { halfWidth = 4.2, halfLength = 13, damage = 28, gapLoss = 40, from = 900, weight = 16 },
+	truck = { halfWidth = 4.2, halfLength = 13, damage = 28, gapLoss = 52, from = 900, weight = 16 },
 	roadblock = {
 		halfWidth = 5.2,
 		halfLength = 3,
 		damage = 22,
-		gapLoss = 36,
+		gapLoss = 46,
 		from = 2200,
 		weight = 22,
 	},
@@ -54,7 +54,7 @@ Track.obstacles = {
 		halfWidth = 5.4,
 		halfLength = 2,
 		damage = 10,
-		gapLoss = 34,
+		gapLoss = 44,
 		from = 4200,
 		weight = 14,
 	},

@@ -56,8 +56,8 @@ end
 suite["the car speeds up on its own"] = function()
 	local state = CarMotion.new()
 	drive(state, input(), 4)
-	harness.truthy(state.speed > SPECS.topSpeed * RunConfig.cruiseStart * 0.95)
-	harness.truthy(state.speed <= SPECS.topSpeed + 1)
+	harness.truthy(state.speed > CarMotion.topSpeed(SPECS) * RunConfig.cruiseStart * 0.95)
+	harness.truthy(state.speed <= CarMotion.topSpeed(SPECS) + 1)
 	harness.truthy(state.d > 100)
 end
 

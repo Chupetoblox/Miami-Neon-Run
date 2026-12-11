@@ -167,6 +167,8 @@ local function onPrompt(prompt: ProximityPrompt)
 		openGarage()
 	elseif station == "shop" then
 		openShop()
+	elseif station == "cars" then
+		GaragePanel.open(ProfileController.get, 2)
 	end
 end
 

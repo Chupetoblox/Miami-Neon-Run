@@ -47,10 +47,10 @@ local GRAVITY = 105
 local JUMP_SPEED = 36
 local BRAKE_FACTOR = 0.55
 local SLOW_FACTOR = 0.55
-local BRAKE_POWER = 120
+local BRAKE_POWER = 170
 -- Studs por segundo de costado por cada punto de maniobra.
-local LATERAL_PER_HANDLING = 18
-local LATERAL_RESPONSE = 11
+local LATERAL_PER_HANDLING = 23
+local LATERAL_RESPONSE = 14
 
 function CarMotion.new(): State
 	return {
@@ -68,10 +68,16 @@ function CarMotion.new(): State
 	}
 end
 
+-- Velocidad máxima sin nitro, ya con el ritmo del juego aplicado.
+function CarMotion.topSpeed(specs: Specs): number
+	return specs.topSpeed * RunConfig.speedScale
+end
+
 -- Velocidad de crucero: arranca más tranquila y sube con la distancia.
 function CarMotion.cruise(specs: Specs, d: number): number
 	local progress = math.clamp(d / RunConfig.cruiseRampDistance, 0, 1)
-	return specs.topSpeed * (RunConfig.cruiseStart + (1 - RunConfig.cruiseStart) * progress)
+	return CarMotion.topSpeed(specs)
+		* (RunConfig.cruiseStart + (1 - RunConfig.cruiseStart) * progress)
 end
 
 local function updateNitro(state: State, input: Input, specs: Specs, dt: number)
@@ -95,7 +101,9 @@ local function accelerate(state: State, input: Input, specs: Specs, dt: number)
 		target *= SLOW_FACTOR
 	end
 	if state.speed < target then
-		local power = specs.acceleration * (if state.boosting then 2.4 else 1)
+		local power = specs.acceleration
+			* RunConfig.speedScale
+			* (if state.boosting then 2.4 else 1)
 		state.speed = math.min(target, state.speed + power * dt)
 	else
 		state.speed = math.max(target, state.speed - BRAKE_POWER * dt)

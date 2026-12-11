@@ -180,7 +180,7 @@ function RunSim.report(run: Run, report: TrackValidator.Report, now: number)
 	end
 	local from = run.track.d
 	-- El nitro permite ir más rápido que el tope.
-	local maxSpeed = run.stats.topSpeed * CarMotion.nitroSpeedMultiplier
+	local maxSpeed = CarMotion.topSpeed(run.stats) * CarMotion.nitroSpeedMultiplier
 	local wasAirborne = run.track.airborne
 	local sweep = { x = report.x, from = from, to = math.max(from, report.d) }
 	if Contact.ramp(run.layout, sweep) then
