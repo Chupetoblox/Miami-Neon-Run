@@ -391,6 +391,91 @@ local function trail(model: Model, root: Part, shape: Shape, cosmetic: Cosmetics
 	end
 end
 
+-- Guardabarros, espejos y la cola: es lo que más se ve manejando.
+local function details(
+	model: Model,
+	root: Part,
+	shape: Shape,
+	top: number,
+	paint: Color3,
+	accent: Color3
+)
+	local function add(size: Vector3, at: CFrame, color: Color3, material: Enum.Material?)
+		welded(
+			root,
+			Parts.block(model, {
+				size = size,
+				cframe = at,
+				color = color,
+				material = material,
+				reflectance = if material then 0 else 0.15,
+			})
+		)
+	end
+	local rear = shape.length / 2
+	local wheelZ = rear - shape.wheel * 0.9
+	local middle = top - shape.body / 2
+	for _, sx in { -1, 1 } do
+		local x = sx * (shape.width / 2 - 0.25)
+		for _, sz in { -1, 1 } do
+			add(
+				Vector3.new(1.5, 0.45, shape.wheel + 0.7),
+				CFrame.new(x, shape.wheel + 0.15, sz * wheelZ),
+				paint
+			)
+		end
+		-- Espejos.
+		add(
+			Vector3.new(1, 0.55, 0.45),
+			CFrame.new(
+				sx * (shape.width / 2 + 0.2),
+				top + 0.45,
+				shape.cabinOffset - shape.cabinLength / 2
+			),
+			paint
+		)
+		add(
+			Vector3.new(0.7, 0.55, 0.7),
+			CFrame.new(sx * 1.3, middle - shape.body / 2, rear + 0.2),
+			TIRE
+		)
+		add(
+			Vector3.new(0.4, 0.3, 0.15),
+			CFrame.new(sx * 1.3, middle - shape.body / 2, rear + 0.58),
+			Color3.fromRGB(255, 170, 60),
+			Enum.Material.Neon
+		)
+	end
+	-- Paragolpes, difusor, patente y barra de luz de lado a lado.
+	add(
+		Vector3.new(shape.width - 0.2, 0.55, 0.7),
+		CFrame.new(0, middle - shape.body / 2 + 0.1, rear),
+		TIRE
+	)
+	add(
+		Vector3.new(shape.width - 0.2, 0.35, 1),
+		CFrame.new(0, shape.wheel * 0.42, -rear + 0.1),
+		TIRE
+	)
+	add(
+		Vector3.new(shape.width - 1, 0.22, 0.14),
+		CFrame.new(0, middle + 0.45, rear + 0.08),
+		Color3.fromRGB(255, 30, 80),
+		Enum.Material.Neon
+	)
+	add(
+		Vector3.new(1.8, 0.6, 0.12),
+		CFrame.new(0, middle - 0.15, rear + 0.1),
+		Color3.fromRGB(245, 245, 255)
+	)
+	add(
+		Vector3.new(shape.width - 0.4, 0.14, 0.14),
+		CFrame.new(0, shape.wheel * 0.45, rear + 0.3),
+		accent,
+		Enum.Material.Neon
+	)
+end
+
 function CarBuilder.build(carId: string, look: Look): Model
 	local car = Cars.get(carId) or assert(Cars.get(Cars.starterId), "no starter car")
 	local shape = SHAPES[car.body]
@@ -400,6 +485,7 @@ function CarBuilder.build(carId: string, look: Look): Model
 	local top = chassis(model, root, shape, paint, accent)
 	cabin(model, root, shape, top, paint)
 	lights(model, root, shape, top)
+	details(model, root, shape, top, paint, accent)
 	spoiler(model, root, shape, top, paint, accent)
 	local glow = look.underglow and Cosmetics.get(look.underglow)
 	if glow then

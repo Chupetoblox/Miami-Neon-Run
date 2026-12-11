@@ -28,24 +28,24 @@ local rgb = Color3.fromRGB
 
 local PRESETS: { [string]: Preset } = {
 	hub = {
-		clock = 17.75,
-		ambient = rgb(120, 70, 150),
-		outdoor = rgb(190, 110, 170),
-		brightness = 2,
-		haze = rgb(255, 130, 170),
-		decay = rgb(120, 60, 160),
-		density = 0.3,
-		tint = rgb(255, 235, 250),
+		clock = 18.15,
+		ambient = rgb(130, 80, 165),
+		outdoor = rgb(180, 105, 175),
+		brightness = 1.8,
+		haze = rgb(255, 105, 175),
+		decay = rgb(105, 45, 160),
+		density = 0.32,
+		tint = rgb(255, 232, 250),
 	},
 	beach = {
-		clock = 17.85,
-		ambient = rgb(120, 70, 140),
-		outdoor = rgb(200, 115, 165),
-		brightness = 1.8,
-		haze = rgb(255, 120, 160),
-		decay = rgb(110, 50, 150),
-		density = 0.28,
-		tint = rgb(255, 232, 248),
+		clock = 17.9,
+		ambient = rgb(118, 82, 145),
+		outdoor = rgb(165, 110, 168),
+		brightness = 1.4,
+		haze = rgb(255, 112, 158),
+		decay = rgb(110, 40, 150),
+		density = 0.3,
+		tint = rgb(255, 234, 246),
 	},
 	downtown = {
 		clock = 19.2,
@@ -145,11 +145,11 @@ local function apply()
 	atmosphere.Glare = 0.2
 	atmosphere.Haze = 1.6
 	correction.TintColor = preset.tint
-	correction.Saturation = 0.18
-	correction.Contrast = 0.08
-	bloom.Intensity = if event == "neonNight" and inRun then 0.9 else 0.6
-	bloom.Size = 28
-	bloom.Threshold = 1.35
+	correction.Saturation = 0.24
+	correction.Contrast = 0.12
+	bloom.Intensity = if event == "neonNight" and inRun then 0.7 else 0.4
+	bloom.Size = 20
+	bloom.Threshold = 1.7
 	rainEmitter.Enabled = event == "storm" and inRun
 end
 
@@ -177,6 +177,10 @@ end
 function LightingController.init()
 	atmosphere = effect("Atmosphere")
 	bloom = effect("BloomEffect")
+	-- Sin luna ni sol de Roblox: el sol lo dibuja view/Horizon.
+	local sky = effect("Sky")
+	sky.CelestialBodiesShown = false
+	sky.StarCount = 1500
 	correction = effect("ColorCorrectionEffect")
 	buildRain()
 	RunController.phaseChanged.connect(function(phase)

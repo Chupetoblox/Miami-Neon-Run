@@ -1,32 +1,31 @@
 --!strict
 --[[
-	Física arcade del auto en el plano. El cliente la corre para manejar sin lag;
-	al ser pura se puede testear sin Studio.
-	Orientación: igual que CFrame.Angles(0, heading, 0).
+	Física arcade del auto en la avenida: avanza solo y el jugador lo mueve de costado.
+	El cliente la corre para manejar sin lag; al ser pura se puede testear sin Studio.
 ]]
 
 local RunConfig = require("../config/Run")
-local CityLayout = require("./CityLayout")
+local TrackConfig = require("../config/Track")
 
 export type State = {
 	x: number,
-	z: number,
+	-- Distancia recorrida.
+	d: number,
 	y: number,
-	heading: number,
+	speed: number,
+	-- Velocidad lateral.
 	vx: number,
-	vz: number,
 	vy: number,
 	-- Tanque de nitro de 0 a 1.
 	nitro: number,
 	boosting: boolean,
 	drifting: boolean,
 	airborne: boolean,
-	-- Segundos que quedan con las gomas pinchadas.
+	-- Segundos que quedan frenado por un golpe o los clavos.
 	slowed: number,
 }
 
 export type Input = {
-	throttle: number,
 	steer: number,
 	brake: boolean,
 	drift: boolean,
@@ -41,31 +40,25 @@ export type Specs = {
 	nitroRecharge: number,
 }
 
-export type StepResult = {
-	-- Velocidad con la que se estrelló contra algo (0 si no).
-	impact: number,
-	jumped: boolean,
-	landed: boolean,
-}
-
 local CarMotion = {}
 
 CarMotion.nitroSpeedMultiplier = 1.4
-local GRAVITY = 140
+local GRAVITY = 105
+local JUMP_SPEED = 36
+local BRAKE_FACTOR = 0.55
+local SLOW_FACTOR = 0.55
 local BRAKE_POWER = 120
-local REVERSE_SPEED = 35
-local GRIP = 8.5
-local DRIFT_GRIP = 1.7
-local MINIMUM_JUMP_SPEED = 40
+-- Studs por segundo de costado por cada punto de maniobra.
+local LATERAL_PER_HANDLING = 18
+local LATERAL_RESPONSE = 11
 
-function CarMotion.new(x: number, z: number, heading: number): State
+function CarMotion.new(): State
 	return {
-		x = x,
-		z = z,
+		x = TrackConfig.laneWidth / 2,
+		d = 0,
 		y = 0,
-		heading = heading,
+		speed = 0,
 		vx = 0,
-		vz = 0,
 		vy = 0,
 		nitro = 1,
 		boosting = false,
@@ -75,12 +68,14 @@ function CarMotion.new(x: number, z: number, heading: number): State
 	}
 end
 
-function CarMotion.speed(state: State): number
-	return math.sqrt(state.vx * state.vx + state.vz * state.vz)
+-- Velocidad de crucero: arranca más tranquila y sube con la distancia.
+function CarMotion.cruise(specs: Specs, d: number): number
+	local progress = math.clamp(d / RunConfig.cruiseRampDistance, 0, 1)
+	return specs.topSpeed * (RunConfig.cruiseStart + (1 - RunConfig.cruiseStart) * progress)
 end
 
 local function updateNitro(state: State, input: Input, specs: Specs, dt: number)
-	state.boosting = input.nitro and state.nitro > 0 and not state.airborne
+	state.boosting = input.nitro and state.nitro > 0
 	if state.boosting then
 		state.nitro = math.max(0, state.nitro - dt / specs.nitroSeconds)
 	elseif not input.nitro then
@@ -89,63 +84,45 @@ local function updateNitro(state: State, input: Input, specs: Specs, dt: number)
 	end
 end
 
-local function throttle(
-	state: State,
-	input: Input,
-	specs: Specs,
-	forward: number,
-	dt: number
-): number
-	local top = specs.topSpeed
-		* (if state.boosting then CarMotion.nitroSpeedMultiplier else 1)
-		* (if state.slowed > 0 then 0.5 else 1)
-	if input.brake then
-		if forward > 0 then
-			return forward - BRAKE_POWER * dt
-		end
-		return math.max(-REVERSE_SPEED, forward - specs.acceleration * 0.7 * dt)
+local function accelerate(state: State, input: Input, specs: Specs, dt: number)
+	local target = CarMotion.cruise(specs, state.d)
+	if state.boosting then
+		target *= CarMotion.nitroSpeedMultiplier
+	elseif input.brake then
+		target *= BRAKE_FACTOR
 	end
-	if forward > top then
-		return forward - (forward - top) * math.min(1, 1.8 * dt)
+	if state.slowed > 0 then
+		target *= SLOW_FACTOR
 	end
-	local push = if state.boosting then 1 else math.clamp(input.throttle, 0, 1)
-	if push <= 0 then
-		return forward * (1 - math.min(1, 0.7 * dt))
+	if state.speed < target then
+		local power = specs.acceleration * (if state.boosting then 2.4 else 1)
+		state.speed = math.min(target, state.speed + power * dt)
+	else
+		state.speed = math.max(target, state.speed - BRAKE_POWER * dt)
 	end
-	local power = specs.acceleration * (if state.boosting then 2.4 else 1) * push
-	return math.min(top, forward + power * dt)
 end
 
-local function drive(state: State, input: Input, specs: Specs, grip: number, dt: number)
-	local current = state.vx * -math.sin(state.heading) + state.vz * -math.cos(state.heading)
-	local authority = math.clamp(math.abs(current) / 28, 0, 1)
-	local direction = if current < -1 then -1 else 1
+local function steer(state: State, input: Input, specs: Specs, grip: number, dt: number)
 	local turn = math.clamp(input.steer, -1, 1)
-		* specs.handling
-		* (if input.drift then 1.45 else 1)
-		* authority
-		* direction
-	state.heading = (state.heading - turn * dt) % (math.pi * 2)
-
-	local fx, fz = -math.sin(state.heading), -math.cos(state.heading)
-	local rx, rz = math.cos(state.heading), -math.sin(state.heading)
-	local forward = state.vx * fx + state.vz * fz
-	local lateral = state.vx * rx + state.vz * rz
-	local hold = (if input.drift then DRIFT_GRIP else GRIP) * grip
-	local kept = lateral * math.exp(-hold * dt)
-	-- Arcade: parte de lo que se pierde de costado vuelve como avance.
-	forward += math.abs(lateral - kept) * 0.35 * (if forward >= 0 then 1 else -1)
-	forward = throttle(state, input, specs, forward, dt)
-	state.vx = fx * forward + rx * kept
-	state.vz = fz * forward + rz * kept
-	state.drifting = input.drift and math.abs(kept) > 9 and forward > 30
+	local reach = specs.handling * LATERAL_PER_HANDLING * (if input.drift then 1.35 else 1)
+	local response = LATERAL_RESPONSE * grip * (if input.drift then 0.55 else 1)
+	if state.airborne then
+		response *= 0.35
+	end
+	state.vx += (turn * reach - state.vx) * math.min(1, response * dt)
+	state.drifting = input.drift and not state.airborne and math.abs(state.vx) > 14
+	state.x += state.vx * dt
+	local limit = TrackConfig.halfWidth - RunConfig.carHalfWidth
+	if math.abs(state.x) > limit then
+		state.x = math.clamp(state.x, -limit, limit)
+		state.vx = 0
+	end
 end
 
-local function fly(state: State, input: Input, dt: number): boolean
-	state.heading = (state.heading - math.clamp(input.steer, -1, 1) * 0.9 * dt) % (math.pi * 2)
+-- Devuelve true el instante en que aterriza.
+local function fly(state: State, dt: number): boolean
 	state.vy -= GRAVITY * dt
 	state.y += state.vy * dt
-	state.drifting = false
 	if state.y > 0 then
 		return false
 	end
@@ -155,61 +132,37 @@ local function fly(state: State, input: Input, dt: number): boolean
 	return true
 end
 
-local function collide(state: State, layout: CityLayout.Layout): number
-	local x, z, nx, nz = CityLayout.collide(layout, state.x, state.z, RunConfig.carRadius)
-	state.x, state.z = x, z
-	if nx == 0 and nz == 0 then
-		return 0
-	end
-	local into = -(state.vx * nx + state.vz * nz)
-	if into <= 0 then
-		return 0
-	end
-	-- Rebota un poco y conserva la velocidad paralela a la pared.
-	state.vx += nx * into * 1.3
-	state.vz += nz * into * 1.3
-	return into
-end
-
 function CarMotion.step(
 	state: State,
 	input: Input,
 	specs: Specs,
 	grip: number,
-	layout: CityLayout.Layout,
 	dt: number
-): StepResult
-	local result = { impact = 0, jumped = false, landed = false }
+): { landed: boolean }
 	state.slowed = math.max(0, state.slowed - dt)
 	updateNitro(state, input, specs, dt)
+	accelerate(state, input, specs, dt)
+	steer(state, input, specs, grip, dt)
+	local landed = false
 	if state.airborne then
-		result.landed = fly(state, input, dt)
-	else
-		drive(state, input, specs, grip, dt)
+		landed = fly(state, dt)
 	end
-	state.x += state.vx * dt
-	state.z += state.vz * dt
-	if state.y < 8 then
-		result.impact = collide(state, layout)
-	end
-	local speed = CarMotion.speed(state)
-	if
-		not state.airborne
-		and speed > MINIMUM_JUMP_SPEED
-		and CityLayout.rampAt(layout, state.x, state.z, CityLayout.rampRadius)
-	then
-		state.airborne = true
-		state.vy = 22 + speed * 0.28
-		state.y = 0.1
-		result.jumped = true
-	end
-	return result
+	state.d += state.speed * dt
+	return { landed = landed }
 end
 
--- Golpe de un patrullero: frena y empuja.
-function CarMotion.knock(state: State, nx: number, nz: number, strength: number)
-	state.vx = state.vx * 0.6 + nx * strength
-	state.vz = state.vz * 0.6 + nz * strength
+function CarMotion.jump(state: State)
+	if not state.airborne then
+		state.airborne = true
+		state.vy = JUMP_SPEED
+		state.y = 0.1
+	end
+end
+
+-- Golpe contra un obstáculo: pierde velocidad un momento.
+function CarMotion.crash(state: State)
+	state.speed *= 0.5
+	state.slowed = RunConfig.crashSlowSeconds
 end
 
 return CarMotion

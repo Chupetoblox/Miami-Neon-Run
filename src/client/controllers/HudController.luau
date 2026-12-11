@@ -129,7 +129,7 @@ local function buildBars()
 	Widgets.text(
 		holder,
 		{ size = UDim2.new(1, 0, 0, 36) },
-		"BOXED IN! GET OUT!",
+		"THEY'RE ON YOU!",
 		30,
 		{ font = Theme.number, color = Theme.red, outline = true }
 	)
@@ -213,11 +213,12 @@ local function onEvent(event: RunSim.Event)
 			`{LABELS[label] or (label .. " ")}+{Format.cash(event.amount or 0)}`,
 			if label == "case" then Theme.gold else Theme.green
 		)
-	elseif event.kind == "hit" then
+	elseif event.kind == "crash" or event.kind == "spike" then
 		flash.BackgroundTransparency = 0.55
 		TweenService:Create(flash, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()
-	elseif event.kind == "spike" then
-		popup("SPIKES!", Theme.red)
+		if event.kind == "spike" then
+			popup("SPIKES!", Theme.red)
+		end
 	end
 end
 
@@ -234,8 +235,9 @@ local function onState(state: Payloads.RunState)
 	cash.Text = Format.cash(state.cash)
 	combo.Text = if state.combo > 0 then `COMBO x{string.format("%.1f", state.multiplier)}` else ""
 	setHealth(state.health / state.maxHealth)
-	busted.Visible = state.busted > 0.05
-	setBusted(state.busted)
+	-- Aparece cuando la horda ya está encima.
+	busted.Visible = state.gap < 0.5
+	setBusted(1 - state.gap)
 end
 
 local function updateTouch()

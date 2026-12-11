@@ -10,17 +10,16 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local CarBuilder = require(Shared.art.CarBuilder)
-local PoliceConfig = require(Shared.config.Police)
 local RunConfig = require(Shared.config.Run)
 local CarMotion = require(Shared.logic.CarMotion)
-local CityLayout = require(Shared.logic.CityLayout)
+local Contact = require(Shared.logic.Contact)
 local RunSim = require(Shared.logic.RunSim)
+local TrackLayout = require(Shared.logic.TrackLayout)
 local Payloads = require(Shared.net.Payloads)
 local Remotes = require(Shared.net.Remotes)
 local Signal = require(Shared.util.Signal)
 local ClientNet = require(script.Parent.Parent.net.ClientNet)
 local CarEffects = require(script.Parent.Parent.view.CarEffects)
-local CityBuilder = require(script.Parent.Parent.view.CityBuilder)
 local CrashScene = require(script.Parent.Parent.view.CrashScene)
 local EventController = require(script.Parent.EventController)
 local InputController = require(script.Parent.InputController)
@@ -34,10 +33,11 @@ type Car = {
 	model: Model,
 	effects: CarEffects.Effects,
 	motion: CarMotion.State,
-	layout: CityLayout.Layout,
+	layout: TrackLayout.Layout,
 	specs: CarMotion.Specs,
-	-- Inclinación visual al doblar.
-	lean: number,
+	magnet: number,
+	-- Obstáculos ya chocados.
+	touched: { [number]: boolean },
 }
 
 local STEP = 1 / 60
@@ -84,13 +84,15 @@ end
 
 local function pose(current: Car): CFrame
 	local motion = current.motion
-	local pitch = if motion.airborne then math.clamp(motion.vy * 0.008, -0.35, 0.35) else 0
-	return CFrame.new(CityBuilder.origin + Vector3.new(motion.x, motion.y, motion.z))
-		* CFrame.Angles(0, motion.heading, 0)
-		* CFrame.Angles(pitch, 0, current.lean)
+	local pitch = if motion.airborne then math.clamp(motion.vy * 0.008, -0.3, 0.3) else 0
+	-- Se cruza un poco hacia donde dobla; más si derrapa.
+	local yaw = -motion.vx * (if motion.drifting then 0.008 else 0.0035)
+	return CFrame.new(WorldController.toWorld(motion.x, motion.y, motion.d))
+		* CFrame.Angles(0, yaw, 0)
+		* CFrame.Angles(pitch, 0, motion.vx * 0.0016)
 end
 
-local function spawnCar(info: Payloads.RunStarted, layout: CityLayout.Layout)
+local function spawnCar(info: Payloads.RunStarted, layout: TrackLayout.Layout)
 	local profile = ProfileController.get()
 	local equipped: { [string]: string } = if profile then profile.data.equipped else {}
 	local model = CarBuilder.build(info.carId, {
@@ -98,56 +100,66 @@ local function spawnCar(info: Payloads.RunStarted, layout: CityLayout.Layout)
 		underglow = equipped.underglow,
 		trail = equipped.trail,
 	})
-	local x, z, heading = CityLayout.spawnPoint(layout)
 	local current: Car = {
 		model = model,
 		effects = CarEffects.attach(model),
-		motion = CarMotion.new(x, z, heading),
+		motion = CarMotion.new(),
 		layout = layout,
 		specs = info.stats,
-		lean = 0,
+		magnet = info.stats.magnet,
+		touched = {},
 	}
 	car = current
 	model:PivotTo(pose(current))
 	model.Parent = Workspace
-	PoliceController.setFocus(model:GetPivot().Position)
+	PoliceController.setFocus(current.motion.x, current.motion.d)
 end
 
 local function begin(info: Payloads.RunStarted)
 	destroyCar()
 	PoliceController.clear()
 	setPhase("loading")
-	local layout = WorldController.show(info.zoneId)
+	local layout = WorldController.begin(info.zoneId, info.seed)
 	spawnCar(info, layout)
-	PoliceController.begin()
+	PoliceController.begin(RunConfig.initialCops)
 	pending, reportTimer = 0, 0
 	InputController.setDriving(true)
 	setPhase("driving")
 end
 
-local function physics(current: Car, input: CarMotion.Input)
+-- Rampas, choques y premios: el cliente reacciona al instante y el server decide.
+local function touch(current: Car, sweep: Contact.Sweep)
 	local motion = current.motion
-	local grip = EventController.get().grip
-	local result = CarMotion.step(motion, input, current.specs, grip, current.layout, STEP)
-	if result.jumped then
+	if not motion.airborne and Contact.ramp(current.layout, sweep) then
+		CarMotion.jump(motion)
 		RunController.jumped.fire(true)
 	end
 	if not motion.airborne then
-		local x, z, nx, nz = PoliceController.resolve(motion.x, motion.z, RunConfig.carRadius)
-		motion.x, motion.z = x, z
-		local into = -(motion.vx * nx + motion.vz * nz)
-		if into > 0 then
-			motion.vx += nx * into
-			motion.vz += nz * into
+		for _, obstacle in Contact.obstacles(current.layout, sweep) do
+			if not current.touched[obstacle.id] then
+				current.touched[obstacle.id] = true
+				CarMotion.crash(motion)
+				if obstacle.kind ~= "spikes" then
+					-- Rebota hacia el costado libre.
+					motion.vx = if motion.x >= obstacle.x then 30 else -30
+				end
+			end
 		end
 	end
+	WorldController.collect(sweep, current.magnet)
+end
+
+local function physics(current: Car, input: CarMotion.Input)
+	local motion = current.motion
+	local from = motion.d
+	CarMotion.step(motion, input, current.specs, EventController.get().grip, STEP)
+	touch(current, { x = motion.x, from = from, to = motion.d })
 end
 
 local function report(motion: CarMotion.State)
 	ClientNet.send(Remotes.report, {
 		x = motion.x,
-		z = motion.z,
-		heading = motion.heading,
+		d = motion.d,
 		airborne = motion.airborne,
 	})
 end
@@ -164,12 +176,11 @@ local function drive(dt: number)
 		physics(current, input)
 	end
 	local motion = current.motion
-	local lean = input.steer * math.clamp(CarMotion.speed(motion) / 90, 0, 1) * 0.07
-	current.lean += (lean - current.lean) * math.min(1, dt * 8)
-	local frame = pose(current)
-	current.model:PivotTo(frame)
+	current.model:PivotTo(pose(current))
 	current.effects.update(motion)
-	PoliceController.setFocus(frame.Position)
+	PoliceController.setFocus(motion.x, motion.d)
+	WorldController.update(motion.d)
+	WorldController.spin(os.clock())
 	if motion.boosting and not wasBoosting then
 		RunController.boosted.fire(true)
 	end
@@ -182,17 +193,6 @@ local function drive(dt: number)
 end
 
 local function react(event: RunSim.Event)
-	local current = car
-	if current and phase == "driving" then
-		local motion = current.motion
-		if event.kind == "crash" and event.x and event.z then
-			local dx, dz = motion.x - event.x, motion.z - event.z
-			local length = math.max(0.1, math.sqrt(dx * dx + dz * dz))
-			CarMotion.knock(motion, dx / length, dz / length, 22)
-		elseif event.kind == "spike" then
-			motion.slowed = PoliceConfig.spikeSlowSeconds
-		end
-	end
 	RunController.happened.fire(event)
 end
 
@@ -203,9 +203,10 @@ local function goDown(info: Payloads.RunDown)
 	end
 	InputController.setDriving(false)
 	local motion = current.motion
-	current.effects.update(CarMotion.new(0, 0, 0))
+	current.effects.update(CarMotion.new())
+	PoliceController.setCaught(true)
 	setPhase("down")
-	CrashScene.play(current.model, Vector3.new(motion.vx, 0, motion.vz))
+	CrashScene.play(current.model, Vector3.new(motion.vx, 0, -motion.speed * 0.6))
 	RunController.downed.fire(info)
 end
 
@@ -215,7 +216,9 @@ local function revive()
 		return
 	end
 	CrashScene.stop()
-	current.motion.vx, current.motion.vz, current.motion.y = 0, 0, 0
+	current.motion.vx, current.motion.vy, current.motion.y = 0, 0, 0
+	current.motion.speed, current.motion.slowed = 0, 0
+	PoliceController.setCaught(false)
 	current.motion.airborne = false
 	current.motion.nitro = 1
 	current.model:PivotTo(pose(current))
@@ -242,6 +245,7 @@ end
 function RunController.backToGarage()
 	destroyCar()
 	PoliceController.clear()
+	WorldController.clear()
 	InputController.setDriving(false)
 	setPhase("hub")
 end

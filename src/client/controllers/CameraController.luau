@@ -1,5 +1,5 @@
 --!strict
--- Cámara en tercera persona: se aleja y abre el ángulo con la velocidad, y tiembla al chocar.
+-- Cámara alta detrás del auto: se ve la avenida adelante y la horda pisando atrás.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -7,44 +7,55 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local CarMotion = require(Shared.logic.CarMotion)
-local CityBuilder = require(script.Parent.Parent.view.CityBuilder)
 local CrashScene = require(script.Parent.Parent.view.CrashScene)
 local RunController = require(script.Parent.RunController)
+local WorldController = require(script.Parent.WorldController)
 
-local BASE_FOV = 70
+local BASE_FOV = 68
 
 local CameraController = {}
 
 CameraController.name = "CameraController"
 
 local shake = 0
-local heading = 0
+local side = 0
+local crashed: Vector3? = nil
+local crashTime = 0
 local fov = BASE_FOV
 local scripted = false
 local random = Random.new()
 
+local function offset(): Vector3
+	return Vector3.new(random:NextNumber(-1, 1), random:NextNumber(-1, 1), random:NextNumber(-1, 1))
+		* shake
+end
+
 local function chase(camera: Camera, motion: CarMotion.State, dt: number)
-	local speed = CarMotion.speed(motion)
-	-- La cámara sigue la orientación con un poco de retraso: se siente el derrape.
-	heading += ((motion.heading - heading + math.pi) % (math.pi * 2) - math.pi) * math.min(
-		1,
-		dt * 6
-	)
-	local forward = Vector3.new(-math.sin(heading), 0, -math.cos(heading))
-	local car = CityBuilder.origin + Vector3.new(motion.x, motion.y * 0.6, motion.z)
-	local distance = 21 + math.min(speed, 160) * 0.045
-	local position = car - forward * distance + Vector3.new(0, 10.5, 0)
+	-- Sigue el costado con un poco de retraso: se siente el volantazo.
+	side += (motion.x * 0.72 - side) * math.min(1, dt * 7)
+	local height = motion.y * 0.5
+	local position = WorldController.toWorld(side, 23 + height, motion.d - 37)
+	local target = WorldController.toWorld(motion.x * 0.85, 1 + height, motion.d + 9)
 	local goal = BASE_FOV
-		+ math.clamp(speed - 40, 0, 120) * 0.17
-		+ (if motion.boosting then 9 else 0)
+		+ math.clamp(motion.speed - 50, 0, 100) * 0.12
+		+ (if motion.boosting then 12 else 0)
 	fov += (goal - fov) * math.min(1, dt * 5)
 	camera.FieldOfView = fov
-	local offset = Vector3.new(
-		random:NextNumber(-1, 1),
-		random:NextNumber(-1, 1),
-		random:NextNumber(-1, 1)
-	) * shake
-	camera.CFrame = CFrame.lookAt(position + offset, car + forward * 11 + Vector3.new(0, 2.5, 0))
+	camera.CFrame = CFrame.lookAt(position + offset(), target)
+end
+
+-- Al caer, la cámara pasa adelante y mira hacia atrás: se ve todo el mar de luces.
+local function reveal(camera: Camera, focus: Vector3, dt: number)
+	crashTime += dt
+	local t = math.min(1, crashTime / 1.4)
+	local eased = 1 - (1 - t) ^ 3
+	local from = focus + Vector3.new(0, 19, 33)
+	-- Siempre sobre el asfalto: a los costados hay palmeras y carteles.
+	local road = WorldController.origin.X
+	local to = Vector3.new(road + (if focus.X > road then -8 else 8), focus.Y + 24, focus.Z - 34)
+	camera.FieldOfView = 62
+	camera.CFrame =
+		CFrame.lookAt(from:Lerp(to, eased) + offset(), focus + Vector3.new(0, 2, 22 * eased))
 end
 
 local function update(dt: number)
@@ -67,15 +78,15 @@ local function update(dt: number)
 	scripted = true
 	camera.CameraType = Enum.CameraType.Scriptable
 	shake *= math.exp(-dt * 7)
-	local crash = CrashScene.update(dt)
-	if crash then
-		camera.FieldOfView = 58
-		camera.CFrame = crash
+	local motion = RunController.motion()
+	if phase == "driving" and motion then
+		crashed = nil
+		chase(camera, motion, dt)
 		return
 	end
-	local motion = RunController.motion()
-	if motion and phase == "driving" then
-		chase(camera, motion, dt)
+	CrashScene.update(dt)
+	if crashed then
+		reveal(camera, crashed, dt)
 	end
 end
 
@@ -94,7 +105,10 @@ function CameraController.init()
 	RunController.phaseChanged.connect(function(phase)
 		local motion = RunController.motion()
 		if phase == "driving" and motion then
-			heading = motion.heading
+			side = motion.x * 0.72
+		elseif phase == "down" and motion then
+			crashed = WorldController.toWorld(motion.x, 0, motion.d)
+			crashTime = 0
 		end
 	end)
 end

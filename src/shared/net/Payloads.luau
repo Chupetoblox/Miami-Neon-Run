@@ -5,7 +5,6 @@ local Economy = require("../logic/Economy")
 local Guard = require("../logic/Guard")
 local Perks = require("../logic/Perks")
 local ProfileSchema = require("../logic/ProfileSchema")
-local RunSim = require("../logic/RunSim")
 local TrackValidator = require("../logic/TrackValidator")
 
 export type Profile = {
@@ -20,6 +19,8 @@ export type Profile = {
 
 export type RunStarted = {
 	zoneId: string,
+	-- Semilla de la avenida: el cliente arma la misma que simula el server.
+	seed: number,
 	carId: string,
 	stats: Economy.Stats,
 	eventId: string,
@@ -33,11 +34,9 @@ export type RunState = {
 	cash: number,
 	combo: number,
 	multiplier: number,
-	-- 0 a 1: cuánto falta para quedar atrapado.
-	busted: number,
+	-- Ventaja sobre la policía de 0 (atrapado) a 1.
+	gap: number,
 	helicopter: boolean,
-	pickups: { RunSim.Pickup },
-	spikes: { { id: number, x: number, z: number, heading: number, life: number } },
 }
 
 export type RunDown = {
@@ -112,11 +111,11 @@ function Payloads.parseReport(value: unknown): TrackValidator.Report?
 		return nil
 	end
 	local report = value :: any
-	local x, z, heading = finite(report.x), finite(report.z), finite(report.heading)
-	if not x or not z or not heading then
+	local x, d = finite(report.x), finite(report.d)
+	if not x or not d then
 		return nil
 	end
-	return { x = x, z = z, heading = heading, airborne = report.airborne == true }
+	return { x = x, d = d, airborne = report.airborne == true }
 end
 
 function Payloads.parsePurchase(value: unknown): PurchaseRequest?

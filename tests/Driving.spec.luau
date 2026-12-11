@@ -1,8 +1,9 @@
 --!strict
 local harness = require("./harness")
-local Zones = require("../src/shared/config/Zones")
+local RunConfig = require("../src/shared/config/Run")
+local TrackConfig = require("../src/shared/config/Track")
 local CarMotion = require("../src/shared/logic/CarMotion")
-local CityLayout = require("../src/shared/logic/CityLayout")
+local TrackLayout = require("../src/shared/logic/TrackLayout")
 local TrackValidator = require("../src/shared/logic/TrackValidator")
 
 local suite: harness.Suite = {}
@@ -11,134 +12,121 @@ local SPECS =
 	{ topSpeed = 80, acceleration = 46, handling = 2.5, nitroSeconds = 2, nitroRecharge = 0.12 }
 
 local function input(): CarMotion.Input
-	return { throttle = 1, steer = 0, brake = false, drift = false, nitro = false }
+	return { steer = 0, brake = false, drift = false, nitro = false }
 end
 
-local function drive(
-	state: CarMotion.State,
-	controls: CarMotion.Input,
-	seconds: number,
-	layout: CityLayout.Layout
-)
+local function drive(state: CarMotion.State, controls: CarMotion.Input, seconds: number)
 	for _ = 1, math.floor(seconds * 60) do
-		CarMotion.step(state, controls, SPECS, 1, layout, 1 / 60)
+		CarMotion.step(state, controls, SPECS, 1, 1 / 60)
 	end
 end
 
-local function emptyLayout(): CityLayout.Layout
-	local layout = CityLayout.generate("beach")
-	table.clear(layout.ramps)
-	return layout
+suite["the same seed generates the same track"] = function()
+	local first = TrackLayout.chunk(TrackLayout.new(42), 7)
+	local second = TrackLayout.chunk(TrackLayout.new(42), 7)
+	harness.equal(#first.obstacles, #second.obstacles)
+	harness.near(first.obstacles[1].x, second.obstacles[1].x)
+	harness.near(first.obstacles[1].d, second.obstacles[1].d)
 end
 
-suite["every zone generates the same layout twice"] = function()
-	for _, zone in Zones.list do
-		local first = CityLayout.generate(zone.id)
-		local second = CityLayout.generate(zone.id)
-		harness.equal(#first.blocks, first.cellsX * first.cellsZ)
-		harness.equal(#first.ramps, zone.ramps)
-		harness.near(first.ramps[#first.ramps].x, second.ramps[#second.ramps].x)
+suite["the start of the track is clear"] = function()
+	for seed = 1, 20 do
+		local layout = TrackLayout.new(seed)
+		for _, obstacle in TrackLayout.chunk(layout, 0).obstacles do
+			harness.truthy(obstacle.d >= TrackConfig.safeDistance)
+		end
 	end
 end
 
-suite["spawn point is on a free road"] = function()
-	for _, zone in Zones.list do
-		local layout = CityLayout.generate(zone.id)
-		local x, z = CityLayout.spawnPoint(layout)
-		local px, pz = CityLayout.collide(layout, x, z, 4)
-		harness.near(px, x)
-		harness.near(pz, z)
+suite["every row leaves a lane open"] = function()
+	for seed = 1, 30 do
+		local layout = TrackLayout.new(seed * 977)
+		for index = 0, 50 do
+			local rows: { [number]: number } = {}
+			for _, obstacle in TrackLayout.chunk(layout, index).obstacles do
+				rows[obstacle.d] = (rows[obstacle.d] or 0) + 1
+			end
+			for _, blocked in rows do
+				harness.truthy(blocked < TrackConfig.laneCount)
+			end
+		end
 	end
 end
 
-suite["throttle reaches but does not exceed top speed"] = function()
-	local layout = emptyLayout()
-	local x, z, heading = CityLayout.spawnPoint(layout)
-	local state = CarMotion.new(x, z, heading)
-	drive(state, input(), 4, layout)
-	harness.truthy(CarMotion.speed(state) > 70)
-	harness.truthy(CarMotion.speed(state) <= SPECS.topSpeed + 1)
-	harness.truthy(state.z < z)
+suite["the car speeds up on its own"] = function()
+	local state = CarMotion.new()
+	drive(state, input(), 4)
+	harness.truthy(state.speed > SPECS.topSpeed * RunConfig.cruiseStart * 0.95)
+	harness.truthy(state.speed <= SPECS.topSpeed + 1)
+	harness.truthy(state.d > 100)
 end
 
 suite["nitro goes faster and drains"] = function()
-	local layout = emptyLayout()
-	local state = CarMotion.new(0, 40, 0)
+	local state = CarMotion.new()
 	local controls = input()
-	drive(state, controls, 2, layout)
+	drive(state, controls, 2)
 	controls.nitro = true
-	drive(state, controls, 1.5, layout)
-	harness.truthy(CarMotion.speed(state) > SPECS.topSpeed)
+	drive(state, controls, 1.5)
+	harness.truthy(state.speed > CarMotion.cruise(SPECS, state.d) * 1.2)
 	harness.truthy(state.nitro < 0.5)
 end
 
-suite["steering right turns the car right"] = function()
-	local layout = emptyLayout()
-	local state = CarMotion.new(0, 40, 0)
-	drive(state, input(), 1, layout)
+suite["braking slows down"] = function()
+	local state = CarMotion.new()
+	local controls = input()
+	drive(state, controls, 3)
+	local before = state.speed
+	controls.brake = true
+	drive(state, controls, 1)
+	harness.truthy(state.speed < before * 0.75)
+end
+
+suite["steering moves the car and the road edge stops it"] = function()
+	local state = CarMotion.new()
 	local controls = input()
 	controls.steer = 1
-	drive(state, controls, 0.2, layout)
-	harness.truthy(state.vx > 0)
+	drive(state, controls, 3)
+	harness.near(state.x, TrackConfig.halfWidth - RunConfig.carHalfWidth)
 end
 
-suite["ramps make the car jump and land"] = function()
-	local layout = emptyLayout()
-	table.insert(layout.ramps, { x = 0, z = -60, heading = 0 })
-	local state = CarMotion.new(0, 40, 0)
-	local jumped, landed = false, false
-	for _ = 1, 360 do
-		local result = CarMotion.step(state, input(), SPECS, 1, layout, 1 / 60)
-		jumped = jumped or result.jumped
+suite["a jump goes up and lands"] = function()
+	local state = CarMotion.new()
+	CarMotion.jump(state)
+	local landed, top = false, 0
+	for _ = 1, 120 do
+		local result = CarMotion.step(state, input(), SPECS, 1, 1 / 60)
 		landed = landed or result.landed
+		top = math.max(top, state.y)
 	end
-	harness.truthy(jumped)
 	harness.truthy(landed)
-end
-
-suite["buildings stop the car"] = function()
-	local layout = emptyLayout()
-	for _, block in layout.blocks do
-		block.open = false
-	end
-	local state = CarMotion.new(0, 80, -math.pi / 2)
-	drive(state, input(), 3, layout)
-	harness.truthy(state.x < layout.roadWidth / 2)
+	harness.truthy(top > 4)
 end
 
 suite["validator accepts normal driving"] = function()
-	local layout = emptyLayout()
-	local track = TrackValidator.new(0, 40, 0, 0)
+	local track = TrackValidator.new(0, 0)
 	for step = 1, 40 do
-		local report = { x = 0, z = 40 - step * 4, heading = 0, airborne = false }
-		harness.truthy(TrackValidator.accept(track, report, 128, layout, step * 0.05))
+		local report = { x = 0, d = step * 4, airborne = false }
+		harness.truthy(TrackValidator.accept(track, report, 128, step * 0.05))
 	end
 	harness.near(track.strikes, 0)
 end
 
 suite["validator rejects teleports and flags speed hacks"] = function()
-	local layout = emptyLayout()
-	local track = TrackValidator.new(0, 40, 0, 0)
-	local jump = { x = 0, z = -500, heading = 0, airborne = false }
-	harness.equal(TrackValidator.accept(track, jump, 128, layout, 0.05), false)
-	harness.near(track.z, 40)
+	local track = TrackValidator.new(0, 0)
+	harness.equal(
+		TrackValidator.accept(track, { x = 0, d = 900, airborne = false }, 128, 0.05),
+		false
+	)
+	harness.near(track.d, 0)
 	for step = 2, 60 do
-		jump.z = 40 - step * 40
-		TrackValidator.accept(track, jump, 128, layout, step * 0.05)
+		TrackValidator.accept(track, { x = 0, d = step * 60, airborne = false }, 128, step * 0.05)
 	end
 	harness.truthy(TrackValidator.cheating(track))
 end
 
-suite["airborne is only believed near a ramp"] = function()
-	local layout = emptyLayout()
-	local track = TrackValidator.new(0, 40, 0, 10)
-	TrackValidator.accept(
-		track,
-		{ x = 0, z = 38, heading = 0, airborne = true },
-		128,
-		layout,
-		10.05
-	)
+suite["airborne is only believed after a ramp"] = function()
+	local track = TrackValidator.new(0, 10)
+	TrackValidator.accept(track, { x = 0, d = 2, airborne = true }, 128, 10.05)
 	harness.equal(track.airborne, false)
 end
 

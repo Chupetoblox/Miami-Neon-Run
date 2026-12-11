@@ -1,79 +1,115 @@
 --!strict
 local harness = require("./harness")
-local PoliceConfig = require("../src/shared/config/Police")
 local RunConfig = require("../src/shared/config/Run")
-local CityLayout = require("../src/shared/logic/CityLayout")
+local CarMotion = require("../src/shared/logic/CarMotion")
 local Economy = require("../src/shared/logic/Economy")
 local Perks = require("../src/shared/logic/Perks")
-local PoliceSim = require("../src/shared/logic/PoliceSim")
 local ProfileSchema = require("../src/shared/logic/ProfileSchema")
 local RunSim = require("../src/shared/logic/RunSim")
-local Snapshot = require("../src/shared/logic/Snapshot")
+local TrackLayout = require("../src/shared/logic/TrackLayout")
 
 local suite: harness.Suite = {}
 
-local function parked(): PoliceSim.Target
-	return { x = 0, z = 40, vx = 0, vz = 0, heading = 0, airborne = false }
-end
-
 local function newRun(): RunSim.Run
 	local stats = Economy.stats(ProfileSchema.default(), "sunny", Perks.none)
-	return RunSim.new(CityLayout.generate("beach"), stats, 1, 5, 0)
+	return RunSim.new(5, stats, 1, 0)
+end
+
+-- Avanza en línea recta a la velocidad de crucero.
+local function cruise(run: RunSim.Run, seconds: number)
+	local now = 0
+	local d = 0
+	while now < seconds and run.status == "running" do
+		now += 0.05
+		d += CarMotion.cruise(run.stats, d) * 0.05
+		RunSim.report(run, { x = CarMotion.new().x, d = d, airborne = false }, now)
+		RunSim.step(run, 0.05, now)
+	end
+end
+
+local function emptyTrack(run: RunSim.Run)
+	for index = 0, 60 do
+		run.layout.chunks[index] = { index = index, obstacles = {}, pickups = {}, ramps = {} }
+	end
 end
 
 suite["one more cop every second"] = function()
-	local layout = CityLayout.generate("beach")
-	local sim = PoliceSim.new(1)
-	local target = parked()
-	target.airborne = true
-	for _ = 1, 160 do
-		PoliceSim.step(sim, target, layout, 0.125)
-	end
-	harness.near(sim.launched, PoliceConfig.initialCops + 20)
+	local run = newRun()
+	emptyTrack(run)
+	cruise(run, 20.01)
+	harness.equal(run.cops, RunConfig.initialCops + 20)
 end
 
-suite["active cops never exceed the cap"] = function()
-	local layout = CityLayout.generate("downtown")
-	local sim = PoliceSim.new(2)
-	local target = parked()
-	target.airborne = true
-	for _ = 1, 2000 do
-		PoliceSim.step(sim, target, layout, 0.1)
-	end
-	harness.truthy(#sim.cops <= PoliceConfig.maxActive)
-	harness.truthy(#sim.cops > 80)
+suite["driving clean keeps the cops away"] = function()
+	local run = newRun()
+	emptyTrack(run)
+	cruise(run, 30)
+	harness.equal(run.status, "running")
+	harness.truthy(run.gap > RunConfig.gapMax * 0.9)
 end
 
-suite["new threats appear after their thresholds"] = function()
-	local layout = CityLayout.generate("beach")
-	local sim = PoliceSim.new(3)
-	local target = parked()
-	target.airborne = true
-	local seen: { [string]: boolean } = {}
-	for _ = 1, 1200 do
-		PoliceSim.step(sim, target, layout, 0.1)
-		for _, cop in sim.cops do
-			seen[cop.kind] = true
-		end
-		if sim.time < PoliceConfig.thresholds.interceptor then
-			harness.equal(seen.interceptor, nil)
-		end
-	end
-	harness.truthy(seen.interceptor)
-	harness.truthy(seen.swat)
-	harness.truthy(PoliceSim.helicopter(sim))
-end
-
-suite["a parked car ends up caught"] = function()
+suite["a stopped car ends up busted"] = function()
 	local run = newRun()
 	local now = 0
-	while run.status == "running" and now < 90 do
+	while run.status == "running" and now < 60 do
 		now += 0.1
-		RunSim.report(run, { x = 0, z = 40, heading = 0, airborne = false }, now)
+		RunSim.report(run, { x = 0, d = 0, airborne = false }, now)
 		RunSim.step(run, 0.1, now)
 	end
 	harness.equal(run.status, "down")
-	harness.truthy(run.reason == "busted" or run.reason == "wrecked")
+	harness.equal(run.reason, "busted")
+end
+
+suite["never dodging ends the run"] = function()
+	local run = newRun()
+	cruise(run, 240)
+	harness.equal(run.status, "down")
+	harness.truthy(run.health < run.stats.armor)
+end
+
+suite["hitting an obstacle costs armor and lets the cops close in"] = function()
+	local run = newRun()
+	emptyTrack(run)
+	table.insert(run.layout.chunks[2].obstacles, {
+		id = 1,
+		kind = "traffic",
+		x = CarMotion.new().x,
+		d = 500,
+		halfWidth = 3.4,
+		halfLength = 6,
+	})
+	cruise(run, 12)
+	harness.truthy(run.health < run.stats.armor)
+	harness.truthy(run.gap < RunConfig.gapMax)
+end
+
+suite["squeezing past an obstacle is a near miss"] = function()
+	local run = newRun()
+	emptyTrack(run)
+	table.insert(run.layout.chunks[2].obstacles, {
+		id = 1,
+		kind = "traffic",
+		x = CarMotion.new().x + 3.4 + RunConfig.carHalfWidth + 1,
+		d = 500,
+		halfWidth = 3.4,
+		halfLength = 6,
+	})
+	cruise(run, 12)
+	harness.equal(run.nearMisses, 1)
+	harness.equal(run.health, run.stats.armor)
+end
+
+suite["pickups pay only once"] = function()
+	local run = newRun()
+	emptyTrack(run)
+	table.insert(
+		run.layout.chunks[0].pickups,
+		{ id = 1, kind = "case", value = 1000, x = CarMotion.new().x, d = 100 }
+	)
+	cruise(run, 5)
+	harness.truthy(run.taken[1])
+	harness.truthy(run.cash > 1000)
+	harness.truthy(run.cash < 2000)
 end
 
 suite["surviving earns cash"] = function()
@@ -88,8 +124,10 @@ suite["continue works only once per run"] = function()
 	local run = newRun()
 	run.status = "down"
 	run.health = 0
+	run.gap = 0
 	harness.truthy(RunSim.revive(run, 10))
 	harness.equal(run.health, run.stats.armor)
+	harness.equal(run.gap, RunConfig.gapMax)
 	run.status = "down"
 	harness.equal(RunSim.revive(run, 20), false)
 end
@@ -99,24 +137,9 @@ suite["combo multiplier is capped"] = function()
 	harness.near(RunSim.comboMultiplier(1000), RunConfig.comboMax)
 end
 
-suite["snapshot survives encoding and fits in unreliable packets"] = function()
-	local entries = {}
-	for id = 1, PoliceConfig.maxActive do
-		table.insert(entries, { id = id, kind = "swat", x = -640 + id, z = 123.5, heading = 1.5 })
-	end
-	local packets = Snapshot.encode(entries)
-	local decoded = {}
-	for _, packet in packets do
-		harness.truthy(buffer.len(packet) < 900)
-		for _, entry in Snapshot.decode(packet) do
-			table.insert(decoded, entry)
-		end
-	end
-	harness.equal(#decoded, #entries)
-	harness.equal(decoded[7].id, 7)
-	harness.equal(decoded[7].kind, "swat")
-	harness.truthy(math.abs(decoded[7].x - entries[7].x) < 0.05)
-	harness.truthy(math.abs(decoded[7].heading - 1.5) < 0.03)
+suite["the layout object is reused between lookups"] = function()
+	local layout = TrackLayout.new(9)
+	harness.equal(TrackLayout.chunk(layout, 3), TrackLayout.chunk(layout, 3))
 end
 
 return suite

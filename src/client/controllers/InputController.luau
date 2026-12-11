@@ -1,7 +1,7 @@
 --!strict
 --[[
 	Manejo con el Input Action System: teclado, mando y botones táctiles apuntan a las
-	mismas acciones. En el celular el auto acelera solo.
+	mismas acciones. El auto acelera solo: se dobla, se frena y se usa el nitro.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -20,12 +20,17 @@ local context: InputContext
 local actions: { [string]: InputAction } = {}
 
 local BINDINGS: { [string]: { Enum.KeyCode } } = {
-	Gas = { Enum.KeyCode.W, Enum.KeyCode.Up, Enum.KeyCode.ButtonR2 },
 	Brake = { Enum.KeyCode.S, Enum.KeyCode.Down, Enum.KeyCode.ButtonL2 },
 	Left = { Enum.KeyCode.A, Enum.KeyCode.Left, Enum.KeyCode.DPadLeft },
 	Right = { Enum.KeyCode.D, Enum.KeyCode.Right, Enum.KeyCode.DPadRight },
 	Drift = { Enum.KeyCode.Space, Enum.KeyCode.ButtonX },
-	Nitro = { Enum.KeyCode.LeftShift, Enum.KeyCode.ButtonA },
+	Nitro = {
+		Enum.KeyCode.W,
+		Enum.KeyCode.Up,
+		Enum.KeyCode.LeftShift,
+		Enum.KeyCode.ButtonA,
+		Enum.KeyCode.ButtonR2,
+	},
 	Horn = { Enum.KeyCode.H, Enum.KeyCode.ButtonY },
 }
 
@@ -87,12 +92,9 @@ function InputController.read(): CarMotion.Input
 	if math.abs(stick.X) > 0.15 then
 		steer = stick.X
 	end
-	local brake = pressed("Brake") or stick.Y < -0.7
-	local automatic = InputController.usingTouch() and not brake
 	return {
-		throttle = if pressed("Gas") or automatic then 1 else 0,
 		steer = steer,
-		brake = brake,
+		brake = pressed("Brake") or stick.Y < -0.7,
 		drift = pressed("Drift"),
 		nitro = pressed("Nitro"),
 	}

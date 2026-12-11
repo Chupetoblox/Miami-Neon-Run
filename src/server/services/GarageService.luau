@@ -238,6 +238,8 @@ local function build()
 	spawnPad.Anchored = true
 	spawnPad.Transparency = 1
 	spawnPad.Neutral = true
+	-- Sin la burbuja de protección al aparecer.
+	spawnPad.Duration = 0
 	spawnPad.Parent = hubFolder
 	local decal = spawnPad:FindFirstChildOfClass("Decal")
 	if decal then

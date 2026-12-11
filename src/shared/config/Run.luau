@@ -1,53 +1,61 @@
 --!strict
--- Reglas de una run: plata, combo, daño y ritmo de red.
+-- Reglas de una run: velocidad, plata, combo, daño, persecución y ritmo de red.
 
 local Run = {}
 
-Run.carRadius = 4
+Run.carHalfWidth = 2.8
+Run.carHalfLength = 5
 -- Frecuencias de red (veces por segundo).
 Run.reportRate = 20
-Run.snapshotRate = 15
-Run.stateRate = 5
+Run.stateRate = 8
+
+-- La velocidad de crucero sube de esta fracción del tope hasta el tope.
+Run.cruiseStart = 0.7
+Run.cruiseRampDistance = 5000
 
 -- Plata por sobrevivir.
-Run.cashPerSecond = 4
-Run.cashPerSecondGrowth = 0.06
+Run.cashPerSecond = 3
+Run.cashPerSecondGrowth = 0.04
 
-Run.pickups = {
-	{ kind = "cash", value = 15, weight = 80 },
-	{ kind = "bag", value = 60, weight = 17 },
-	{ kind = "case", value = 300, weight = 3 },
-}
-Run.pickupCount = 36
-Run.pickupSpawnRadius = 230
-Run.pickupDespawnRadius = 330
-
-Run.nearMissCash = 20
-Run.jumpCash = 40
-Run.driftCashPerSecond = 18
+Run.nearMissCash = 15
+-- Pasar a menos de esto de un obstáculo cuenta como "near miss".
+Run.nearMissClearance = 3
+Run.jumpCash = 30
+Run.driftCashPerSecond = 12
 
 -- Combo: cada hazaña suma 1; chocar lo corta.
-Run.comboStep = 0.15
-Run.comboMax = 5
-Run.comboTimeout = 7
+Run.comboStep = 0.08
+Run.comboMax = 4
+Run.comboTimeout = 5
 
-Run.invulnerableSeconds = 0.6
--- Daño por estrellarse contra un edificio, por encima de una velocidad mínima.
-Run.wallDamageSpeed = 45
-Run.wallDamagePerSpeed = 0.16
-Run.hazardDamage = 10
-Run.hazardCooldown = 1
+Run.invulnerableSeconds = 0.7
+Run.crashSlowSeconds = 0.9
+
+-- Ventaja sobre la policía: chocar o frenar la achica y a cero te atrapan.
+Run.gapMax = 100
+Run.gapRecoveryStart = 4.5
+Run.gapRecoveryMin = 1.8
+-- Cuánto baja la recuperación por segundo de run.
+Run.gapRecoveryDecay = 0.025
+-- Ventaja ganada o perdida por cada stud/s respecto de la velocidad de crucero.
+Run.gapPerSpeed = 0.2
+-- El helicóptero te marca y cuesta más sacar ventaja.
+Run.helicopterSeconds = 45
+Run.helicopterRecoveryFactor = 0.75
+
+-- Un patrullero nuevo por segundo (la gracia del juego).
+Run.copInterval = 1
+Run.initialCops = 6
 
 -- Gracia inicial para que nadie pierda en los primeros segundos.
 Run.graceSeconds = 3
 -- Cuánto espera el server una respuesta a la oferta de Continue.
 Run.continueWindowSeconds = 9
-Run.reviveClearRadius = 130
 Run.reviveInvulnerableSeconds = 3
 
 -- Anti exploit del reporte de posición.
 Run.speedTolerance = 1.3
-Run.distanceSlack = 14
+Run.distanceSlack = 20
 Run.maxStrikes = 25
 
 return Run

@@ -1,98 +1,85 @@
 --!strict
 --[[
-	Reglas de una run, del lado del server: vida, plata, combo, bloqueo y Continue.
-	Recibe las posiciones ya validadas y devuelve los eventos que el cliente muestra.
+	Reglas de una run, del lado del server: vida, ventaja sobre la policía, plata,
+	combo y Continue. Recibe las posiciones ya validadas y devuelve los eventos que el
+	cliente muestra.
 ]]
 
 local Config = require("../config/Run")
-local PoliceConfig = require("../config/Police")
-local CityLayout = require("./CityLayout")
+local TrackConfig = require("../config/Track")
+local CarMotion = require("./CarMotion")
+local Contact = require("./Contact")
 local Economy = require("./Economy")
-local PoliceSim = require("./PoliceSim")
-local Rng = require("./Rng")
+local TrackLayout = require("./TrackLayout")
 local TrackValidator = require("./TrackValidator")
 
 export type Status = "running" | "down" | "over"
 export type Reason = "wrecked" | "busted" | "quit" | "cheat"
 
-export type Pickup = { id: number, kind: string, value: number, x: number, z: number }
-
 export type Event = {
-	kind: "hit" | "cash" | "nearMiss" | "jump" | "spike" | "wreck" | "crash" | "down",
+	kind: "crash" | "spike" | "cash" | "nearMiss" | "jump" | "down",
 	amount: number?,
-	x: number?,
-	z: number?,
 	label: string?,
 }
 
 export type Run = {
-	layout: CityLayout.Layout,
+	layout: TrackLayout.Layout,
 	stats: Economy.Stats,
 	-- Multiplicador de zona, evento y boost.
 	multiplier: number,
-	police: PoliceSim.Sim,
 	track: TrackValidator.Track,
-	rng: Rng.Rng,
 	status: Status,
 	reason: Reason?,
 	seconds: number,
 	health: number,
+	gap: number,
+	cops: number,
+	-- Patrulleros que se estrellaron contra obstáculos que esquivaste.
+	evaded: number,
 	cash: number,
 	combo: number,
 	comboTimer: number,
 	invulnerable: number,
-	bustedTimer: number,
-	hazardTimer: number,
-	jumpTimer: number,
 	lastReport: number,
-	lastSpeed: number,
 	usedContinue: boolean,
 	nearMisses: number,
 	driftSeconds: number,
 	jumps: number,
-	pickups: { Pickup },
-	nextPickupId: number,
+	-- Obstáculos ya chocados y premios ya cobrados.
+	touched: { [number]: boolean },
+	taken: { [number]: boolean },
 	events: { Event },
 }
 
 local RunSim = {}
 
 local SILENT_SECONDS = 2
+local DRIFT_SIDE_SPEED = 24
 
-function RunSim.new(
-	layout: CityLayout.Layout,
-	stats: Economy.Stats,
-	multiplier: number,
-	seed: number,
-	now: number
-): Run
-	local x, z, heading = CityLayout.spawnPoint(layout)
+function RunSim.new(seed: number, stats: Economy.Stats, multiplier: number, now: number): Run
 	return {
-		layout = layout,
+		layout = TrackLayout.new(seed),
 		stats = stats,
 		multiplier = multiplier,
-		police = PoliceSim.new(seed),
-		track = TrackValidator.new(x, z, heading, now),
-		rng = Rng.new(seed + 1),
+		track = TrackValidator.new(CarMotion.new().x, now),
 		status = "running",
 		reason = nil,
 		seconds = 0,
 		health = stats.armor,
+		gap = Config.gapMax,
+		cops = Config.initialCops,
+		evaded = 0,
 		cash = 0,
 		combo = 0,
 		comboTimer = 0,
 		invulnerable = 0,
-		bustedTimer = 0,
-		hazardTimer = 0,
-		jumpTimer = 0,
 		lastReport = now,
-		lastSpeed = 0,
 		usedContinue = false,
 		nearMisses = 0,
 		driftSeconds = 0,
 		jumps = 0,
-		pickups = {},
-		nextPickupId = 1,
+		touched = {},
+		taken = {},
 		events = {},
 	}
 end
@@ -101,18 +88,22 @@ function RunSim.comboMultiplier(combo: number): number
 	return math.min(Config.comboMax, 1 + combo * Config.comboStep)
 end
 
+function RunSim.helicopter(run: Run): boolean
+	return run.seconds >= Config.helicopterSeconds
+end
+
 local function emit(run: Run, event: Event)
 	table.insert(run.events, event)
 end
 
 -- Plata por una hazaña: aplica combo y multiplicadores.
-local function award(run: Run, base: number, label: string, x: number?, z: number?)
+local function award(run: Run, base: number, label: string)
 	local amount = base
 		* RunSim.comboMultiplier(run.combo)
 		* run.stats.cashMultiplier
 		* run.multiplier
 	run.cash += amount
-	emit(run, { kind = "cash", amount = math.floor(amount), label = label, x = x, z = z })
+	emit(run, { kind = "cash", amount = math.floor(amount), label = label })
 end
 
 local function addCombo(run: Run)
@@ -126,32 +117,60 @@ local function goDown(run: Run, reason: Reason)
 	emit(run, { kind = "down", label = reason })
 end
 
-local function damage(run: Run, amount: number)
-	if run.status ~= "running" or run.invulnerable > 0 or run.seconds < Config.graceSeconds then
+local function hit(run: Run, obstacle: TrackLayout.Obstacle)
+	if run.invulnerable > 0 or run.seconds < Config.graceSeconds then
 		return
 	end
-	local dealt = amount * run.stats.damageTaken
+	local info = TrackConfig.obstacles[obstacle.kind]
+	local dealt = info.damage * run.stats.damageTaken
 	run.health = math.max(0, run.health - dealt)
+	run.gap = math.max(0, run.gap - info.gapLoss)
 	run.invulnerable = Config.invulnerableSeconds
 	run.combo = 0
-	emit(run, { kind = "hit", amount = dealt })
+	emit(run, { kind = if obstacle.kind == "spikes" then "spike" else "crash", amount = dealt })
 	if run.health <= 0 then
 		goDown(run, "wrecked")
+	elseif run.gap <= 0 then
+		goDown(run, "busted")
 	end
 end
 
--- Estrellarse se detecta por una frenada brusca pegado a una pared.
-local function checkCrash(run: Run, speed: number)
-	local lost = run.lastSpeed - speed
-	run.lastSpeed = speed
-	if lost < 25 or speed + lost < Config.wallDamageSpeed then
+local function checkObstacles(run: Run, sweep: Contact.Sweep)
+	if run.track.airborne then
 		return
 	end
-	local track = run.track
-	local _, _, nx, nz = CityLayout.collide(run.layout, track.x, track.z, Config.carRadius + 5)
-	if nx ~= 0 or nz ~= 0 then
-		emit(run, { kind = "crash" })
-		damage(run, (speed + lost) * Config.wallDamagePerSpeed)
+	for _, obstacle in Contact.obstacles(run.layout, sweep) do
+		if run.status == "running" and not run.touched[obstacle.id] then
+			run.touched[obstacle.id] = true
+			hit(run, obstacle)
+		end
+	end
+end
+
+local function checkPassed(run: Run, sweep: Contact.Sweep)
+	for _, entry in Contact.passed(run.layout, sweep) do
+		if not run.touched[entry.obstacle.id] then
+			run.evaded += 1
+			local close = entry.clearance >= 0 and entry.clearance < Config.nearMissClearance
+			if close and not run.track.airborne then
+				run.nearMisses += 1
+				addCombo(run)
+				emit(run, { kind = "nearMiss" })
+				award(run, Config.nearMissCash * run.stats.nearMissMultiplier, "NEAR MISS")
+			end
+		end
+	end
+end
+
+local function checkPickups(run: Run, sweep: Contact.Sweep)
+	for _, pickup in Contact.pickups(run.layout, sweep, run.stats.magnet) do
+		if not run.taken[pickup.id] then
+			run.taken[pickup.id] = true
+			if pickup.kind ~= "cash" then
+				addCombo(run)
+			end
+			award(run, pickup.value, pickup.kind)
+		end
 	end
 end
 
@@ -159,10 +178,15 @@ function RunSim.report(run: Run, report: TrackValidator.Report, now: number)
 	if run.status ~= "running" then
 		return
 	end
-	-- El nitro permite ir más rápido que el tope y las bajadas un poco más.
-	local maxSpeed = run.stats.topSpeed * 1.6
+	local from = run.track.d
+	-- El nitro permite ir más rápido que el tope.
+	local maxSpeed = run.stats.topSpeed * CarMotion.nitroSpeedMultiplier
 	local wasAirborne = run.track.airborne
-	if not TrackValidator.accept(run.track, report, maxSpeed, run.layout, now) then
+	local sweep = { x = report.x, from = from, to = math.max(from, report.d) }
+	if Contact.ramp(run.layout, sweep) then
+		run.track.rampTime = now
+	end
+	if not TrackValidator.accept(run.track, report, maxSpeed, now) then
 		if TrackValidator.cheating(run.track) then
 			run.status = "over"
 			run.reason = "cheat"
@@ -170,154 +194,66 @@ function RunSim.report(run: Run, report: TrackValidator.Report, now: number)
 		return
 	end
 	run.lastReport = now
-	checkCrash(run, math.sqrt(run.track.vx ^ 2 + run.track.vz ^ 2))
-	if run.track.airborne and not wasAirborne and run.jumpTimer <= 0 then
-		run.jumpTimer = 2
+	sweep.to = run.track.d
+	if run.track.airborne and not wasAirborne then
 		run.jumps += 1
 		addCombo(run)
 		emit(run, { kind = "jump" })
 		award(run, Config.jumpCash, "BIG AIR")
 	end
+	checkObstacles(run, sweep)
+	checkPassed(run, sweep)
+	checkPickups(run, sweep)
 end
 
-local function spawnPickup(run: Run)
-	local angle = run.rng.range(0, math.pi * 2)
-	local distance = run.rng.range(50, Config.pickupSpawnRadius)
-	local layout = run.layout
-	local x = math.clamp(run.track.x + math.cos(angle) * distance, -layout.half, layout.half)
-	local z = math.clamp(run.track.z + math.sin(angle) * distance, -layout.half, layout.half)
-	if run.rng.number() < 0.5 then
-		x = CityLayout.nearestRoadX(layout, x) + run.rng.range(-12, 12)
-	else
-		z = CityLayout.nearestRoadZ(layout, z) + run.rng.range(-12, 12)
+local function updateGap(run: Run, dt: number)
+	local recovery = math.max(
+		Config.gapRecoveryMin,
+		Config.gapRecoveryStart - run.seconds * Config.gapRecoveryDecay
+	)
+	if RunSim.helicopter(run) then
+		recovery *= Config.helicopterRecoveryFactor
 	end
-	local total = 0
-	for _, option in Config.pickups do
-		total += option.weight
+	local cruise = CarMotion.cruise(run.stats, run.track.d)
+	local pace = (run.track.speed - cruise * 0.85) * Config.gapPerSpeed
+	-- Al arrancar el auto todavía está acelerando.
+	if run.seconds < Config.graceSeconds then
+		pace = math.max(0, pace)
 	end
-	local roll = run.rng.range(0, total)
-	for _, option in Config.pickups do
-		roll -= option.weight
-		if roll <= 0 then
-			table.insert(run.pickups, {
-				id = run.nextPickupId,
-				kind = option.kind,
-				value = option.value,
-				x = x,
-				z = z,
-			})
-			run.nextPickupId += 1
-			return
-		end
+	run.gap = math.clamp(run.gap + (pace + recovery) * dt, 0, Config.gapMax)
+	if run.gap <= 0 then
+		goDown(run, "busted")
 	end
 end
 
-local function updatePickups(run: Run)
-	local track = run.track
-	for index = #run.pickups, 1, -1 do
-		local pickup = run.pickups[index]
-		local squared = (pickup.x - track.x) ^ 2 + (pickup.z - track.z) ^ 2
-		if squared < run.stats.magnet ^ 2 then
-			table.remove(run.pickups, index)
-			addCombo(run)
-			award(run, pickup.value, pickup.kind, pickup.x, pickup.z)
-		elseif squared > Config.pickupDespawnRadius ^ 2 then
-			table.remove(run.pickups, index)
-		end
-	end
-	local missing = Config.pickupCount - #run.pickups
-	for _ = 1, math.min(missing, 4) do
-		spawnPickup(run)
-	end
-end
-
-local function updateDrift(run: Run, speed: number, dt: number)
-	if speed < 35 or run.track.airborne then
-		return
-	end
-	local fx, fz = -math.sin(run.track.heading), -math.cos(run.track.heading)
-	local alignment = (run.track.vx * fx + run.track.vz * fz) / speed
-	if alignment < 0.96 and alignment > 0.4 then
+local function drift(run: Run, previousX: number, dt: number)
+	if math.abs(run.track.x - previousX) / dt > DRIFT_SIDE_SPEED then
 		run.driftSeconds += dt
 		run.cash += Config.driftCashPerSecond * run.stats.driftMultiplier * run.stats.cashMultiplier * run.multiplier * dt
 	end
 end
 
-local function updateHazards(run: Run)
-	if run.hazardTimer > 0 or run.track.airborne then
-		return
-	end
-	for _, hazard in run.layout.hazards do
-		local reach = hazard.radius + Config.carRadius
-		if (hazard.x - run.track.x) ^ 2 + (hazard.z - run.track.z) ^ 2 < reach ^ 2 then
-			run.hazardTimer = Config.hazardCooldown
-			emit(run, { kind = "crash" })
-			damage(run, Config.hazardDamage)
-			return
-		end
-	end
-end
-
-local function applyPolice(run: Run, events: { PoliceSim.Event })
-	for _, event in events do
-		if event.kind == "hit" then
-			emit(run, { kind = "crash", x = event.x, z = event.z })
-			damage(run, event.damage)
-		elseif event.kind == "spikeHit" then
-			emit(run, { kind = "spike" })
-			damage(run, event.damage)
-		elseif event.kind == "nearMiss" then
-			run.nearMisses += 1
-			addCombo(run)
-			emit(run, { kind = "nearMiss" })
-			award(run, Config.nearMissCash * run.stats.nearMissMultiplier, "NEAR MISS")
-		else
-			emit(run, { kind = "wreck", x = event.x, z = event.z })
-		end
-	end
-end
-
-local function updateBusted(run: Run, speed: number, dt: number)
-	local trapped = speed < PoliceConfig.bustedSpeed
-		and run.seconds > Config.graceSeconds
-		and PoliceSim.countWithin(
-				run.police,
-				run.track.x,
-				run.track.z,
-				PoliceConfig.bustedRadius
-			)
-			>= PoliceConfig.bustedCount
-	run.bustedTimer = if trapped
-		then run.bustedTimer + dt
-		else math.max(0, run.bustedTimer - dt * 2)
-	if run.status == "running" and run.bustedTimer >= PoliceConfig.bustedSeconds then
-		goDown(run, "busted")
-	end
-end
+local lastX: { [Run]: number } = setmetatable({}, { __mode = "k" }) :: any
 
 -- Avanza la run. Devuelve los eventos acumulados desde el paso anterior.
 function RunSim.step(run: Run, dt: number, now: number): { Event }
 	if run.status == "running" then
 		run.seconds += dt
+		run.cops = Config.initialCops + math.floor(run.seconds / Config.copInterval)
 		run.invulnerable = math.max(0, run.invulnerable - dt)
-		run.hazardTimer = math.max(0, run.hazardTimer - dt)
-		run.jumpTimer = math.max(0, run.jumpTimer - dt)
 		run.comboTimer -= dt
 		if run.comboTimer <= 0 then
 			run.combo = 0
 		end
-		local track = run.track
 		-- Si el cliente deja de reportar, el auto cuenta como detenido.
 		if now - run.lastReport > SILENT_SECONDS then
-			track.vx, track.vz, track.airborne = 0, 0, false
+			run.track.speed, run.track.airborne = 0, false
 		end
-		local speed = math.sqrt(track.vx ^ 2 + track.vz ^ 2)
 		run.cash += (Config.cashPerSecond + run.seconds * Config.cashPerSecondGrowth) * run.stats.cashMultiplier * run.multiplier * dt
-		applyPolice(run, PoliceSim.step(run.police, track, run.layout, dt))
-		updatePickups(run)
-		updateDrift(run, speed, dt)
-		updateHazards(run)
-		updateBusted(run, speed, dt)
+		drift(run, lastX[run] or run.track.x, dt)
+		lastX[run] = run.track.x
+		updateGap(run, dt)
+		TrackLayout.forget(run.layout, run.track.d)
 	end
 	local events = run.events
 	run.events = {}
@@ -333,11 +269,10 @@ function RunSim.revive(run: Run, now: number): boolean
 	run.status = "running"
 	run.reason = nil
 	run.health = run.stats.armor
+	run.gap = Config.gapMax
 	run.invulnerable = Config.reviveInvulnerableSeconds
-	run.bustedTimer = 0
 	run.lastReport = now
 	run.track.time = now
-	PoliceSim.clearAround(run.police, run.track.x, run.track.z, Config.reviveClearRadius)
 	return true
 end
 

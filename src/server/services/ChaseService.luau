@@ -7,16 +7,12 @@ local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Monetization = require(Shared.config.Monetization)
-local PoliceConfig = require(Shared.config.Police)
 local RunConfig = require(Shared.config.Run)
 local Zones = require(Shared.config.Zones)
-local CityLayout = require(Shared.logic.CityLayout)
 local Economy = require(Shared.logic.Economy)
 local Missions = require(Shared.logic.Missions)
-local PoliceSim = require(Shared.logic.PoliceSim)
 local ProfileSchema = require(Shared.logic.ProfileSchema)
 local RunSim = require(Shared.logic.RunSim)
-local Snapshot = require(Shared.logic.Snapshot)
 local Payloads = require(Shared.net.Payloads)
 local Remotes = require(Shared.net.Remotes)
 local ServerNet = require(script.Parent.Parent.net.ServerNet)
@@ -39,7 +35,6 @@ type Session = {
 	deadline: number?,
 	buying: boolean,
 	stateTimer: number,
-	snapshotTimer: number,
 }
 
 local ChaseService = {}
@@ -47,17 +42,7 @@ local ChaseService = {}
 ChaseService.name = "ChaseService"
 
 local sessions: { [Player]: Session } = {}
-local layouts: { [string]: CityLayout.Layout } = {}
 local random = Random.new()
-
-local function layoutFor(zoneId: string): CityLayout.Layout
-	local layout = layouts[zoneId]
-	if not layout then
-		layout = CityLayout.generate(zoneId)
-		layouts[zoneId] = layout
-	end
-	return layout :: CityLayout.Layout
-end
 
 -- El avatar espera quieto en el garage mientras su dueño maneja.
 local function park(player: Player, parked: boolean)
@@ -82,19 +67,19 @@ local function start(player: Player)
 	local multiplier = zone.cashMultiplier
 		* event.cashMultiplier
 		* (if data.boostSeconds > 0 then BOOST_MULTIPLIER else 1)
-	local run =
-		RunSim.new(layoutFor(zone.id), stats, multiplier, random:NextInteger(1, 1e6), os.clock())
+	local seed = random:NextInteger(1, 1e6)
+	local run = RunSim.new(seed, stats, multiplier, os.clock())
 	sessions[player] = {
 		run = run,
 		zoneId = zone.id,
 		deadline = nil,
 		buying = false,
 		stateTimer = 0,
-		snapshotTimer = 0,
 	}
 	park(player, true)
 	local payload: Payloads.RunStarted = {
 		zoneId = zone.id,
+		seed = seed,
 		carId = data.equippedCar,
 		stats = stats,
 		eventId = event.id,
@@ -105,16 +90,14 @@ end
 local function sendState(player: Player, run: RunSim.Run)
 	local state: Payloads.RunState = {
 		seconds = run.seconds,
-		cops = run.police.launched,
+		cops = run.cops,
 		health = run.health,
 		maxHealth = run.stats.armor,
 		cash = math.floor(run.cash),
 		combo = run.combo,
 		multiplier = RunSim.comboMultiplier(run.combo),
-		busted = math.clamp(run.bustedTimer / PoliceConfig.bustedSeconds, 0, 1),
-		helicopter = PoliceSim.helicopter(run.police),
-		pickups = run.pickups,
-		spikes = run.police.spikes,
+		gap = run.gap / RunConfig.gapMax,
+		helicopter = RunSim.helicopter(run),
 	}
 	ServerNet.send(Remotes.runState, player, state)
 end
@@ -131,7 +114,7 @@ local function recordRun(data: ProfileSchema.ProfileData, session: Session): Pay
 	end
 	data.cash += earned
 	data.totalRuns += 1
-	data.totalEvaded += run.police.evaded + run.nearMisses
+	data.totalEvaded += run.evaded
 	data.boostSeconds = math.max(0, data.boostSeconds - math.floor(run.seconds))
 	Missions.applyRun(data, {
 		seconds = seconds,
@@ -144,8 +127,8 @@ local function recordRun(data: ProfileSchema.ProfileData, session: Session): Pay
 		reason = run.reason or "quit",
 		zoneId = session.zoneId,
 		seconds = seconds,
-		cops = run.police.launched,
-		evaded = run.police.evaded + run.nearMisses,
+		cops = run.cops,
+		evaded = run.evaded,
 		cash = earned,
 		best = data.bestSeconds,
 		newRecord = newRecord and seconds > 0,
@@ -250,12 +233,14 @@ end
 
 local function advance(player: Player, session: Session, dt: number)
 	local run = session.run
-	if run.status == "down" then
-		if session.deadline and os.clock() > session.deadline then
+	-- Con el Continue ya ofrecido solo queda esperar la respuesta.
+	if session.deadline then
+		if os.clock() > session.deadline then
 			finish(player)
 		end
 		return
 	end
+	-- Un choque puede dejar caído el auto entre dos pasos: step entrega sus eventos.
 	local events = RunSim.step(run, dt, os.clock())
 	if #events > 0 then
 		ServerNet.send(Remotes.runEvents, player, events)
@@ -269,13 +254,6 @@ local function advance(player: Player, session: Session, dt: number)
 	if status == "down" then
 		offerContinue(player, session)
 		return
-	end
-	session.snapshotTimer += dt
-	if session.snapshotTimer >= 1 / RunConfig.snapshotRate then
-		session.snapshotTimer = 0
-		for _, packet in Snapshot.encode(run.police.cops :: { any }) do
-			ServerNet.send(Remotes.snapshot, player, packet)
-		end
 	end
 	session.stateTimer += dt
 	if session.stateTimer >= 1 / RunConfig.stateRate then

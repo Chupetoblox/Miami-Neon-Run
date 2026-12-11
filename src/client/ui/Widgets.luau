@@ -129,7 +129,7 @@ function Widgets.button(
 	local button = Instance.new("TextButton")
 	place(button, box)
 	button.AutoButtonColor = true
-	button.BackgroundColor3 = Color3.new(1, 1, 1)
+	button.BackgroundColor3 = color
 	button.BorderSizePixel = 0
 	button.Font = Theme.number
 	button.Text = text
@@ -137,11 +137,13 @@ function Widgets.button(
 	button.TextColor3 = Theme.text
 	button.TextWrapped = true
 	Widgets.corner(button, 14)
-	Widgets.gradient(button, color, color:Lerp(Theme.ink, 0.38), 90)
+	-- El degradado también tiñe el texto, así que solo oscurece apenas hacia abajo.
+	Widgets.gradient(button, Color3.new(1, 1, 1), Color3.fromRGB(185, 180, 200), 90)
 	Widgets.stroke(button, color:Lerp(Color3.new(1, 1, 1), 0.45), 2)
 	local outline = Instance.new("UIStroke")
 	outline.Color = Theme.ink
-	outline.Thickness = 1.6
+	outline.Thickness = 1.4
+	outline.Transparency = 0.2
 	outline.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
 	outline.Parent = button
 	button.Parent = parent

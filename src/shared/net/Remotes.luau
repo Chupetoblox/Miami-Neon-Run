@@ -70,7 +70,6 @@ local Remotes = {
 	leaderboard = toClient("Leaderboard"),
 	offer = toClient("Offer"),
 	notice = toClient("Notice"),
-	snapshot = define({ name = "Snapshot", className = "UnreliableRemoteEvent" }),
 }
 
 return Remotes
