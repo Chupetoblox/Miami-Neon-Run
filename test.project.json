@@ -1,0 +1,20 @@
+{
+	"name": "miami-neon-run-tests",
+	"tree": {
+		"$className": "DataModel",
+		"ReplicatedStorage": {
+			"TestRoot": {
+				"$className": "Folder",
+				"tests": {
+					"$path": "tests"
+				},
+				"src": {
+					"$className": "Folder",
+					"shared": {
+						"$path": "src/shared"
+					}
+				}
+			}
+		}
+	}
+}

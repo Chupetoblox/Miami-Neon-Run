@@ -1,0 +1,8 @@
+# Dependencias y artefactos generados
+Packages/
+ServerPackages/
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+sourcemap.json
+globalTypes.d.luau
