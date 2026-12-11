@@ -56,7 +56,8 @@ local function grantProduct(
 	if grant.missionSkip then
 		Missions.skip(data, userId, now)
 	end
-	for _, id in grant.cosmetics or {} do
+	local cosmetics: { string } = grant.cosmetics or ({} :: { string })
+	for _, id in cosmetics do
 		grantCosmetic(data, id)
 	end
 	if grant.starterPack then

@@ -302,7 +302,8 @@ local function separate(near: { Cop })
 		local gx, gz = math.floor(cop.x / cell), math.floor(cop.z / cell)
 		for ox = -1, 1 do
 			for oz = -1, 1 do
-				for _, other in grid[(gx + ox) * 4096 + gz + oz] or {} do
+				local bucket: { Cop } = grid[(gx + ox) * 4096 + gz + oz] or ({} :: { Cop })
+				for _, other in bucket do
 					local dx, dz = cop.x - other.x, cop.z - other.z
 					local squared = dx * dx + dz * dz
 					if squared < cell * cell and squared > 0.001 then
